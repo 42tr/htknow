@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { vDialog } from '../dialog'
 import { api } from '../api.js'
 import EntityDetail from './EntityDetail.vue'
@@ -32,7 +32,8 @@ const entityTypeMap = {
 const entities = ref([])
 const stats = ref(null)
 const loading = ref(false)
-const error = ref('')
+const statsError = ref('')
+const entityError = ref('')
 const searchQuery = ref('')
 const selectedEntityType = ref('')
 const selectedEntity = ref(null)
@@ -68,28 +69,36 @@ const buildStatus = computed(
 )
 const entityLabel = (type) => entityTypeMap[type]?.label || type
 
-const loadStats = async () => {
+const loadStats = async (signal) => {
   try {
-    stats.value = await api.getGraphStats(props.kbId, props.fileId)
+    const result = await api.getGraphStats(props.kbId, props.fileId, signal)
+    if (!signal.aborted) stats.value = result
   } catch (e) {
-    error.value = e?.message || '加载图谱统计失败'
+    if (!signal.aborted) statsError.value = e?.message || '加载图谱统计失败'
   }
 }
 
+let entityRequest
 const loadEntities = async () => {
+  entityRequest?.abort()
+  entityRequest = new AbortController()
+  const { signal } = entityRequest
+  entityError.value = ''
   loading.value = true
   try {
-    entities.value = await api.searchEntities(
+    const result = await api.searchEntities(
       searchQuery.value || null,
       selectedEntityType.value || null,
       props.kbId,
       100,
       props.fileId,
+      signal,
     )
+    if (!signal.aborted) entities.value = result
   } catch (e) {
-    error.value = e?.message || '加载实体失败'
+    if (!signal.aborted) entityError.value = e?.message || '加载实体失败'
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
@@ -111,10 +120,24 @@ const closeEntityDetail = () => {
 const formatDate = (timestamp) =>
   new Date(timestamp * 1000).toLocaleString('zh-CN')
 
-onMounted(() => {
-  loadStats()
-  loadEntities()
-})
+watch(
+  () => [props.kbId, props.fileId],
+  (_, __, onCleanup) => {
+    const controller = new AbortController()
+    onCleanup(() => {
+      controller.abort()
+      entityRequest?.abort()
+    })
+    closeEntityDetail()
+    selectedEntityType.value = ''
+    stats.value = null
+    statsError.value = ''
+    entities.value = []
+    loadStats(controller.signal)
+    loadEntities()
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -167,7 +190,7 @@ onMounted(() => {
               </button>
             </span>
           </div>
-          <p v-if="error" class="inline-error">{{ error }}</p>
+          <p v-if="entityError || statsError" class="inline-error">{{ entityError || statsError }}</p>
 
           <GraphVisualization
             v-if="viewMode === 'graph'"
