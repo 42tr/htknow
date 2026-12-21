@@ -102,7 +102,9 @@ const saveEdit = async (slice) => {
 
   saving.value = true
   try {
-    const updatedSlices = await api.updateSlices(props.file.id, [{ id: slice.id, content }])
+    const updatedSlices = await api.updateSlices(props.file.id, [
+      { id: slice.id, content, expected_content: slice.content },
+    ])
     const updated = updatedSlices.find((s) => s.id === slice.id)
     if (updated) {
       const idx = slices.value.findIndex((s) => s.id === slice.id)

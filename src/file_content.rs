@@ -5,7 +5,7 @@ use anyhow::Context;
 use crate::config;
 
 /// 返回指定 file_id 对应的 content 文件路径。
-fn content_path(file_id: i64) -> PathBuf {
+pub(crate) fn content_path(file_id: i64) -> PathBuf {
     PathBuf::from(&config::get().storage.contents_path).join(format!("{}.txt", file_id))
 }
 
@@ -31,32 +31,12 @@ pub async fn write(file_id: i64, content: &str) -> anyhow::Result<()> {
         // 空内容与 NULL 语义统一：删除文件，避免留下空文件。
         return delete(file_id).await;
     }
-
-    let path = content_path(file_id);
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .with_context(|| format!("failed to create contents directory {}", parent.display()))?;
-    }
-
-    let tmp_path = path.with_extension("txt.tmp");
-    tokio::fs::write(&tmp_path, content.as_bytes())
-        .await
-        .with_context(|| format!("failed to write tmp content file {}", tmp_path.display()))?;
-    tokio::fs::rename(&tmp_path, &path)
-        .await
-        .with_context(|| format!("failed to rename content file to {}", path.display()))?;
-    Ok(())
+    crate::content_store::StagedContent::new(content_path(file_id), content.as_bytes()).await?.publish()
 }
 
 /// 删除文件的 content。
 ///
 /// 文件不存在时视为已成功删除。
 pub async fn delete(file_id: i64) -> anyhow::Result<()> {
-    let path = content_path(file_id);
-    match tokio::fs::remove_file(&path).await {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e).with_context(|| format!("failed to delete content file {}", path.display())),
-    }
+    crate::content_store::delete(content_path(file_id), "content").await
 }

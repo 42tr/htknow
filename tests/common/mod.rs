@@ -48,6 +48,8 @@ pub fn setup_env() -> &'static TestEnv {
             std::env::set_var("HTKNOW_DB_INIT_DEFAULT_KBS", "false");
             std::env::set_var("HTKNOW_SERVER_UPLOAD_LIMIT_MB", "1");
             std::env::set_var("HTKNOW_SEARCH_LIMIT", "5");
+            // 默认禁止集成测试向外部向量服务发送内容，搜索测试会配置自己的本地服务。
+            std::env::set_var("HTKNOW_EMBEDDING_URL", "http://127.0.0.1:9/embeddings");
             // Wiki：全局默认关闭（由知识库级开关决定是否生成），但配置一个 LLM 地址，
             // 这样重建接口的前置校验能通过。集成测试不启动 WikiWorker，不会产生真实调用。
             std::env::set_var("HTKNOW_BUILD_WIKI", "false");

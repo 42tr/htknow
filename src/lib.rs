@@ -9,6 +9,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 pub mod api;
 pub mod archive;
 pub mod config;
+mod content_store;
 pub mod db;
 pub mod export;
 pub mod file_content;
