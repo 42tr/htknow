@@ -20,7 +20,11 @@ fn shard(file_id: i64) -> usize {
     (file_id.unsigned_abs() as usize) % WRITE_SHARDS
 }
 
-fn content_path(file_id: i64) -> PathBuf {
+pub(crate) async fn lock(file_id: i64) -> tokio::sync::MutexGuard<'static, ()> {
+    WRITE_LOCKS[shard(file_id)].lock().await
+}
+
+pub(crate) fn content_path(file_id: i64) -> PathBuf {
     PathBuf::from(&config::get().storage.slice_contents_path).join(format!("{}.json", file_id))
 }
 
@@ -40,7 +44,7 @@ pub async fn upsert_many(file_id: i64, rows: &[(i64, String)]) -> anyhow::Result
     if rows.is_empty() {
         return Ok(());
     }
-    let _guard = WRITE_LOCKS[shard(file_id)].lock().await;
+    let _guard = lock(file_id).await;
     let mut contents = read_all(file_id).await?;
     for (id, content) in rows {
         contents.insert(*id, content.clone());
@@ -49,7 +53,7 @@ pub async fn upsert_many(file_id: i64, rows: &[(i64, String)]) -> anyhow::Result
 }
 
 pub async fn write_all(file_id: i64, contents: &HashMap<i64, String>) -> anyhow::Result<()> {
-    let _guard = WRITE_LOCKS[shard(file_id)].lock().await;
+    let _guard = lock(file_id).await;
     write_all_locked(file_id, contents).await
 }
 
@@ -58,36 +62,15 @@ async fn write_all_locked(file_id: i64, contents: &HashMap<i64, String>) -> anyh
     if contents.is_empty() {
         return delete_locked(file_id).await;
     }
-    let path = content_path(file_id);
-    let parent = path.parent().expect("slice content path has parent");
-    tokio::fs::create_dir_all(parent).await?;
-    let bytes = serde_json::to_vec(contents)?;
-    // 临时名必须唯一：共用固定的 `.json.tmp` 时，同一文件的两次写入会互相覆盖临时文件，
-    // 先 rename 的一方还会把文件搬走，让后一次 rename 直接 ENOENT。
-    let tmp = path.with_extension(format!("{}.json.tmp", uuid::Uuid::new_v4().simple()));
-    let result = async {
-        tokio::fs::write(&tmp, bytes).await.with_context(|| format!("failed to write {}", tmp.display()))?;
-        tokio::fs::rename(&tmp, &path).await.with_context(|| format!("failed to rename {}", path.display()))
-    }
-    .await;
-    if result.is_err() {
-        // 失败时清掉半成品，避免残留文件在存储目录里越堆越多。
-        let _ = tokio::fs::remove_file(&tmp).await;
-    }
-    result
+    crate::content_store::StagedContent::new(content_path(file_id), &serde_json::to_vec(contents)?).await?.publish()
 }
 
 pub async fn delete(file_id: i64) -> anyhow::Result<()> {
-    let _guard = WRITE_LOCKS[shard(file_id)].lock().await;
+    let _guard = lock(file_id).await;
     delete_locked(file_id).await
 }
 
 /// 调用方必须已持有该 `file_id` 的分片锁。
 async fn delete_locked(file_id: i64) -> anyhow::Result<()> {
-    let path = content_path(file_id);
-    match tokio::fs::remove_file(&path).await {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e).with_context(|| format!("failed to delete slice content file {}", path.display())),
-    }
+    crate::content_store::delete(content_path(file_id), "slice content").await
 }

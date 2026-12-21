@@ -38,31 +38,11 @@ pub async fn write(file_id: i64, contents: &[PdfContent]) -> anyhow::Result<()> 
     if contents.is_empty() {
         return delete(file_id).await;
     }
-
-    let path = path(file_id);
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .with_context(|| format!("failed to create contents directory {}", parent.display()))?;
-    }
-    let bytes = serde_json::to_vec(contents)?;
-    let tmp_path = path.with_extension("json.tmp");
-    tokio::fs::write(&tmp_path, bytes)
-        .await
-        .with_context(|| format!("failed to write tmp PDF content file {}", tmp_path.display()))?;
-    tokio::fs::rename(&tmp_path, &path)
-        .await
-        .with_context(|| format!("failed to rename PDF content file to {}", path.display()))?;
-    Ok(())
+    crate::content_store::StagedContent::new(path(file_id), &serde_json::to_vec(contents)?).await?.publish()
 }
 
 pub async fn delete(file_id: i64) -> anyhow::Result<()> {
-    let path = path(file_id);
-    match tokio::fs::remove_file(&path).await {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e).with_context(|| format!("failed to delete PDF content file {}", path.display())),
-    }
+    crate::content_store::delete(path(file_id), "PDF content").await
 }
 
 #[cfg(test)]

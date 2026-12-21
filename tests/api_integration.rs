@@ -1,7 +1,8 @@
 mod common;
-use std::fs;
+use std::{fs, io::Write};
 
 use common::*;
+use serde_json::json;
 
 #[tokio::test]
 async fn knowledge_base_flow() {
@@ -1894,4 +1895,113 @@ async fn knowledge_base_detail_hides_inaccessible_ancestors() {
     assert_eq!(response.status(), StatusCode::OK);
     let detail = response_json(response).await;
     assert!(detail["path"].as_array().unwrap().iter().all(|item| item["id"] != parent_id));
+}
+
+#[tokio::test]
+async fn failed_archive_refresh_preserves_entries_contents_and_metadata() -> anyhow::Result<()> {
+    let app = app().await;
+    let pool = get_pool().await;
+    let user = TestUser::new("archive");
+    let dir = &setup_env().data_dir;
+    let path = dir.join("upload-without-extension");
+    let write_archive = |name: &str| -> anyhow::Result<()> {
+        let mut writer = zip::ZipWriter::new(fs::File::create(&path)?);
+        writer.start_file(name, zip::write::SimpleFileOptions::default())?;
+        writer.write_all(b"Hello")?;
+        writer.finish()?;
+        Ok(())
+    };
+    write_archive("first.txt")?;
+    let id = insert_file(&pool, &user, "归档 \"一\".zip", &path, None, vec![], false).await;
+    sqlx::query("UPDATE files SET meta = ? WHERE id = ?")
+        .bind(r#"{"customer":"original"}"#)
+        .bind(id)
+        .execute(&pool)
+        .await?;
+    let base = format!("/api/v1/knowledge/files/{id}");
+    let extract =
+        || app.clone().oneshot(authed_json_request("POST", format!("{base}/archive-extract"), &user, json!({})));
+    assert_eq!(extract().await?.status(), StatusCode::OK);
+    let extracted = dir.join("archives").join(id.to_string());
+    assert_eq!(fs::read(extracted.join("first.txt"))?, b"Hello");
+    let meta: String = sqlx::query_scalar("SELECT meta FROM files WHERE id = ?").bind(id).fetch_one(&pool).await?;
+    let meta: Value = serde_json::from_str(&meta)?;
+    assert_eq!(meta["customer"], "original");
+    assert_eq!(meta["archive"]["entry_count"], 1);
+
+    let mut encrypted = zip::ZipWriter::new(fs::File::create(&path)?);
+    let options = zip::write::SimpleFileOptions::default().with_aes_encryption(zip::AesMode::Aes256, "secret");
+    encrypted.start_file("locked.txt", options)?;
+    encrypted.write_all(b"private")?;
+    encrypted.finish()?;
+    assert_eq!(response_json(extract().await?).await["needs_password"], true);
+    assert_eq!(fs::read(extracted.join("first.txt"))?, b"Hello");
+
+    let wrong = authed_json_request("POST", format!("{base}/archive-extract"), &user, json!({"password":"wrong"}));
+    assert_eq!(app.clone().oneshot(wrong).await?.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(fs::read(extracted.join("first.txt"))?, b"Hello");
+    let right = authed_json_request("POST", format!("{base}/archive-extract"), &user, json!({"password":"secret"}));
+    assert_eq!(app.clone().oneshot(right).await?.status(), StatusCode::OK);
+    assert_eq!(fs::read(extracted.join("locked.txt"))?, b"private");
+    write_archive("first.txt")?;
+    assert_eq!(extract().await?.status(), StatusCode::OK);
+
+    fs::write(&path, b"invalid archive")?;
+    assert_eq!(extract().await?.status(), StatusCode::BAD_REQUEST);
+    let entries = app.clone().oneshot(authed_empty_request("GET", format!("{base}/archive-entries"), &user)).await?;
+    assert_eq!(response_json(entries).await[0]["entry_path"], "first.txt");
+    let original = app
+        .clone()
+        .oneshot(authed_empty_request("GET", format!("{base}/archive-download?path=first.txt"), &user))
+        .await?;
+    assert_eq!(original.into_body().collect().await?.to_bytes().as_ref(), b"Hello");
+
+    write_archive("second.txt")?;
+    assert_eq!(extract().await?.status(), StatusCode::OK);
+    assert!(!extracted.join("first.txt").exists());
+    assert_eq!(fs::read(extracted.join("second.txt"))?, b"Hello");
+    let entries = app.clone().oneshot(authed_empty_request("GET", format!("{base}/archive-entries"), &user)).await?;
+    let data = response_json(entries).await;
+    assert_eq!(data.as_array().unwrap().len(), 1);
+    assert_eq!(data[0]["entry_path"], "second.txt");
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_slice_edits_preserve_original_layout_and_reject_stale_changes() -> anyhow::Result<()> {
+    let app = app().await;
+    let pool = get_pool().await;
+    let user = TestUser::new("edits");
+    let path = setup_env().data_dir.join("edits.txt");
+    let id = insert_file(&pool, &user, "edits.txt", &path, None, vec![], false).await;
+    sqlx::query("UPDATE files SET status = 1 WHERE id = ?").bind(id).execute(&pool).await?;
+    let first = insert_slice(&pool, id, "甲").await;
+    insert_slice(&pool, id, "乙").await;
+    htknow::file_content::write(id, "  甲\r\n\r\n乙\n").await?;
+    let edit = |slices| {
+        app.clone().oneshot(authed_json_request(
+            "PUT",
+            format!("/api/v1/knowledge/files/{id}/slices"),
+            &user,
+            json!({"slices": slices}),
+        ))
+    };
+    let item = |content: &str| json!({"id": first, "content": content, "expected_content": "甲"});
+    assert_eq!(edit(json!([item("一"), item("二")])).await?.status(), StatusCode::BAD_REQUEST);
+    let (a, b) = tokio::try_join!(edit(json!([item("一")])), edit(json!([item("二")])))?;
+    let winner = if a.status() == StatusCode::OK {
+        assert_eq!(b.status(), StatusCode::CONFLICT);
+        "一"
+    } else {
+        assert_eq!(a.status(), StatusCode::CONFLICT);
+        assert_eq!(b.status(), StatusCode::OK);
+        "二"
+    };
+    assert_eq!(edit(json!([item(winner)])).await?.status(), StatusCode::OK);
+    assert_eq!(htknow::slice_content::read_all(id).await?[&first], winner);
+    assert_eq!(htknow::file_content::read(id).await?.unwrap(), format!("  {winner}\r\n\r\n乙\n"));
+    let legacy = json!([{"id": first, "content": "三"}]);
+    assert_eq!(edit(legacy).await?.status(), StatusCode::OK);
+    assert_eq!(htknow::file_content::read(id).await?.unwrap(), "  三\r\n\r\n乙\n");
+    Ok(())
 }

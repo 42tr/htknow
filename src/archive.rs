@@ -302,6 +302,21 @@ pub fn read_archive_entry(
 // ZIP 解压
 // ============================================================================
 
+fn open_zip_entry<'a>(
+    archive: &'a mut zip::ZipArchive<std::fs::File>, index: usize, encrypted: bool, password: Option<&str>,
+) -> Result<zip::read::ZipFile<'a>, ArchiveError> {
+    if encrypted {
+        let password = password.ok_or(ArchiveError::PasswordRequired)?;
+        archive.by_index_decrypt(index, password.as_bytes())
+    } else {
+        archive.by_index(index)
+    }
+    .map_err(|err| match err {
+        zip::result::ZipError::InvalidPassword => ArchiveError::InvalidPassword,
+        other => ArchiveError::Zip(other.to_string()),
+    })
+}
+
 fn extract_zip(
     src_path: &str, dest_dir: &str, password: Option<&str>, file_id: i64, limits: &ExtractLimits,
 ) -> Result<Vec<ArchiveEntry>, ArchiveError> {
@@ -313,26 +328,13 @@ fn extract_zip(
 
     let mut entries = Vec::new();
     let mut budget = ByteBudget::new(limits);
-    let password_bytes = password.map(|p| p.as_bytes());
 
     log::info!("ZIP archive has {} entries, file_id={}", archive.len(), file_id);
 
     for i in 0..archive.len() {
-        // 先检查文件是否加密
-        let is_encrypted = {
-            let file = archive.by_index(i).map_err(|e| ArchiveError::Zip(e.to_string()))?;
-            file.encrypted()
-        };
-
-        let mut file_entry = if is_encrypted {
-            if let Some(pw) = password_bytes {
-                archive.by_index_decrypt(i, pw).map_err(|e| ArchiveError::Zip(e.to_string()))?
-            } else {
-                return Err(ArchiveError::PasswordRequired);
-            }
-        } else {
-            archive.by_index(i).map_err(|e| ArchiveError::Zip(e.to_string()))?
-        };
+        // by_index 会在读取加密条目元数据之前就要求密码。
+        let encrypted = archive.by_index_raw(i).map_err(|e| ArchiveError::Zip(e.to_string()))?.encrypted();
+        let mut file_entry = open_zip_entry(&mut archive, i, encrypted, password)?;
 
         let raw_bytes = file_entry.name_raw();
         let raw_name = decode_filename(raw_bytes);
@@ -411,12 +413,11 @@ fn read_zip_entry(src_path: &str, entry_path: &str, password: Option<&str>) -> R
         Err(e) => return Err(ArchiveError::Zip(e.to_string())),
     };
 
-    let password_bytes = password.map(|p| p.as_bytes());
     let normalized_target = entry_path.replace('\\', "/").trim_start_matches('/').trim_end_matches('/').to_string();
 
     // 遍历所有条目，用解码后的文件名匹配（处理 GBK 编码中文文件名）
     for i in 0..archive.len() {
-        let file_ref = archive.by_index(i).map_err(|e| ArchiveError::Zip(e.to_string()))?;
+        let file_ref = archive.by_index_raw(i).map_err(|e| ArchiveError::Zip(e.to_string()))?;
         let decoded_name = decode_filename(file_ref.name_raw());
         let normalized_name = decoded_name.replace('\\', "/").trim_start_matches('/').trim_end_matches('/').to_string();
 
@@ -424,16 +425,7 @@ fn read_zip_entry(src_path: &str, entry_path: &str, password: Option<&str>) -> R
             let is_encrypted = file_ref.encrypted();
             drop(file_ref);
 
-            let mut file_entry = if is_encrypted {
-                if let Some(pw) = password_bytes {
-                    archive.by_index_decrypt(i, pw).map_err(|e| ArchiveError::Zip(e.to_string()))?
-                } else {
-                    return Err(ArchiveError::PasswordRequired);
-                }
-            } else {
-                archive.by_index(i).map_err(|e| ArchiveError::Zip(e.to_string()))?
-            };
-
+            let mut file_entry = open_zip_entry(&mut archive, i, is_encrypted, password)?;
             let mut temp = NamedTempFile::new()?;
             ByteBudget::single_entry(&ExtractLimits::default()).copy_from(&mut file_entry, &mut temp)?;
             temp.flush()?;

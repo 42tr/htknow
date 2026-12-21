@@ -18,9 +18,9 @@ const readIdentity = (storageKey, envValue, fallback) => {
   return envValue || fallback
 }
 
-const USER_ID = readIdentity('htknow.userId', import.meta.env.VITE_HTKNOW_USER_ID, 'user1')
-const USER_NAME = readIdentity('htknow.userName', import.meta.env.VITE_HTKNOW_USER_NAME, '42tr')
-const ROLE = readIdentity('htknow.role', import.meta.env.VITE_HTKNOW_ROLE, 'admin')
+const USER_ID = readIdentity('htknow.userId', import.meta.env?.VITE_HTKNOW_USER_ID, 'user1')
+const USER_NAME = readIdentity('htknow.userName', import.meta.env?.VITE_HTKNOW_USER_NAME, '42tr')
+const ROLE = readIdentity('htknow.role', import.meta.env?.VITE_HTKNOW_ROLE, 'admin')
 
 // HTTP 头只能放 ASCII，用户名可能是中文，因此统一用 `b64:` 前缀显式编码（后端按此约定解码）。
 const encodeUserName = (name) => {
@@ -65,6 +65,16 @@ const buildQuery = (params) => {
     if (value !== null && value !== undefined && value !== '') query.set(key, value)
   }
   return query.toString()
+}
+
+// 流式对话、上传、下载和无返回体的接口单独处理。
+async function requestJson(url, fallback, { fixedError, jsonHeader = true, ...options } = {}) {
+  if ('body' in options) options.body = JSON.stringify(options.body)
+  const response = await fetch(url, { ...options, headers: getHeaders(jsonHeader) })
+  if (!response.ok) {
+    throw new Error(fixedError ? fallback : await readErrorMessage(response, fallback))
+  }
+  return response.json()
 }
 
 export const api = {
@@ -127,66 +137,31 @@ export const api = {
     if (params.offset) searchParams.set('offset', String(params.offset))
     const query = searchParams.toString()
     const url = `${API_BASE}/search/lexicons${query ? `?${query}` : ''}`
-    const response = await fetch(url, { headers: getHeaders() })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '获取词表失败'))
-    return response.json()
+    return requestJson(url, '获取词表失败')
   },
 
   async createLexicon(data) {
-    const response = await fetch(`${API_BASE}/search/lexicons`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify(data),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '创建词条失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/search/lexicons`, '创建词条失败', { method: 'POST', body: data })
   },
 
   async updateLexicon(id, data) {
-    const response = await fetch(`${API_BASE}/search/lexicons/${id}`, {
-      method: 'PUT',
-      headers: getHeaders(),
-      body: JSON.stringify(data),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '更新词条失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/search/lexicons/${id}`, '更新词条失败', { method: 'PUT', body: data })
   },
 
   async deleteLexicon(id) {
-    const response = await fetch(`${API_BASE}/search/lexicons/${id}`, {
-      method: 'DELETE',
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '删除词条失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/search/lexicons/${id}`, '删除词条失败', { method: 'DELETE' })
   },
 
   async toggleLexiconEnabled(id, enabled) {
-    const response = await fetch(`${API_BASE}/search/lexicons/${id}/enabled`, {
-      method: 'PUT',
-      headers: getHeaders(),
-      body: JSON.stringify({ enabled }),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '更新词条状态失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/search/lexicons/${id}/enabled`, '更新词条状态失败', { method: 'PUT', body: { enabled } })
   },
 
   async reloadLexicon() {
-    const response = await fetch(`${API_BASE}/search/lexicons/reload`, {
-      method: 'POST',
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '重载词表失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/search/lexicons/reload`, '重载词表失败', { method: 'POST' })
   },
 
   async publishLexicon() {
-    const response = await fetch(`${API_BASE}/search/lexicons/publish`, {
-      method: 'POST',
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '发布词表失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/search/lexicons/publish`, '发布词表失败', { method: 'POST' })
   },
 
   // 同义词
@@ -199,57 +174,28 @@ export const api = {
     if (params.offset) searchParams.set('offset', String(params.offset))
     const query = searchParams.toString()
     const url = `${API_BASE}/search/synonyms${query ? `?${query}` : ''}`
-    const response = await fetch(url, { headers: getHeaders() })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '获取同义词失败'))
-    return response.json()
+    return requestJson(url, '获取同义词失败')
   },
 
   async createSynonym(data) {
-    const response = await fetch(`${API_BASE}/search/synonyms`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify(data),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '创建同义词失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/search/synonyms`, '创建同义词失败', { method: 'POST', body: data })
   },
 
   async updateSynonym(id, data) {
-    const response = await fetch(`${API_BASE}/search/synonyms/${id}`, {
-      method: 'PUT',
-      headers: getHeaders(),
-      body: JSON.stringify(data),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '更新同义词失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/search/synonyms/${id}`, '更新同义词失败', { method: 'PUT', body: data })
   },
 
   async deleteSynonym(id) {
-    const response = await fetch(`${API_BASE}/search/synonyms/${id}`, {
-      method: 'DELETE',
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '删除同义词失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/search/synonyms/${id}`, '删除同义词失败', { method: 'DELETE' })
   },
 
   async toggleSynonymEnabled(id, enabled) {
-    const response = await fetch(`${API_BASE}/search/synonyms/${id}/enabled`, {
-      method: 'PUT',
-      headers: getHeaders(),
-      body: JSON.stringify({ enabled }),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '更新同义词状态失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/search/synonyms/${id}/enabled`, '更新同义词状态失败', { method: 'PUT', body: { enabled } })
   },
 
   // 系统
   async getIndexRebuildStatus() {
-    const response = await fetch(`${API_BASE}/system/index/rebuild/status`, {
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '获取重建状态失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/system/index/rebuild/status`, '获取重建状态失败')
   },
 
   // 知识库
@@ -267,27 +213,15 @@ export const api = {
     if (queryString) {
       url += `?${queryString}`;
     }
-    const response = await fetch(url, {
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error('获取知识库列表失败')
-    return response.json()
+    return requestJson(url, '获取知识库列表失败', { fixedError: true })
   },
 
   async getKnowledgeBaseTree() {
-    const response = await fetch(`${API_BASE}/knowledge_base/tree`, {
-      headers: getHeaders(false),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '加载知识库目录失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/knowledge_base/tree`, '加载知识库目录失败', { jsonHeader: false })
   },
 
   async getKnowledgeBase(id) {
-    const response = await fetch(`${API_BASE}/knowledge_base/${id}`, {
-      headers: getHeaders(),
-    });
-    if (!response.ok) throw new Error('获取知识库详情失败');
-    return response.json();
+    return requestJson(`${API_BASE}/knowledge_base/${id}`, '获取知识库详情失败', { fixedError: true })
   },
 
   async getKnowledgeBaseFiles(id, params = {}) {
@@ -297,32 +231,15 @@ export const api = {
     if (params.filename) searchParams.set('filename', params.filename)
     if (params.tag) searchParams.set('tag', params.tag)
     const query = searchParams.toString()
-    const response = await fetch(
-      `${API_BASE}/knowledge_base/${id}/files${query ? `?${query}` : ''}`,
-      { headers: getHeaders() }
-    )
-    if (!response.ok) throw new Error(await readErrorMessage(response, '获取知识库文件失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/knowledge_base/${id}/files${query ? `?${query}` : ''}`, '获取知识库文件失败')
   },
 
   async createKnowledgeBase(data) { // data may include { name, description, parent_id }
-    const response = await fetch(`${API_BASE}/knowledge_base/`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify(data),
-    })
-    if (!response.ok) throw new Error('创建知识库失败')
-    return response.json()
+    return requestJson(`${API_BASE}/knowledge_base/`, '创建知识库失败', { method: 'POST', body: data, fixedError: true })
   },
 
   async updateKnowledgeBase(id, data) { // data may include { name, description, parent_id, is_public }
-    const response = await fetch(`${API_BASE}/knowledge_base/${id}`, {
-      method: 'PUT',
-      headers: getHeaders(),
-      body: JSON.stringify(data),
-    })
-    if (!response.ok) throw new Error('更新知识库失败')
-    return response.json()
+    return requestJson(`${API_BASE}/knowledge_base/${id}`, '更新知识库失败', { method: 'PUT', body: data, fixedError: true })
   },
 
   async deleteKnowledgeBase(id) {
@@ -335,31 +252,19 @@ export const api = {
   },
 
   async reparseKnowledgeBases() {
-    const response = await fetch(`${API_BASE}/knowledge_base/reparse`, {
-      method: 'POST',
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '重新解析失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/knowledge_base/reparse`, '重新解析失败', { method: 'POST' })
   },
 
   async reparseKnowledgeBase(id) {
-    const response = await fetch(`${API_BASE}/knowledge_base/${id}/reparse`, {
-      method: 'POST',
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '重新解析指定知识库失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/knowledge_base/${id}/reparse`, '重新解析指定知识库失败', { method: 'POST' })
   },
 
   async exportKnowledgeBases(kbIds, includeChildren = false) {
-    const response = await fetch(`${API_BASE}/knowledge_base/export`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify({ kb_ids: kbIds, include_children: includeChildren }),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '导出知识库失败'))
-    return response.json()
+    return requestJson(
+      `${API_BASE}/knowledge_base/export`,
+      '导出知识库失败',
+      { method: 'POST', body: { kb_ids: kbIds, include_children: includeChildren } },
+    )
   },
 
   async downloadExport(exportId, filename = '') {
@@ -380,39 +285,24 @@ export const api = {
 
   // 知识库权限管理
   async getKbPermissions(kbId) {
-    const response = await fetch(`${API_BASE}/knowledge_base/${kbId}/permissions`, {
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error('获取权限列表失败')
-    return response.json()
+    return requestJson(`${API_BASE}/knowledge_base/${kbId}/permissions`, '获取权限列表失败', { fixedError: true })
   },
 
   async addKbPermission(kbId, userId, permission) {
-    const response = await fetch(`${API_BASE}/knowledge_base/${kbId}/permissions`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify({ user_id: userId, permission }),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '添加权限失败'))
-    return response.json()
+    return requestJson(
+      `${API_BASE}/knowledge_base/${kbId}/permissions`,
+      '添加权限失败',
+      { method: 'POST', body: { user_id: userId, permission } },
+    )
   },
 
   async removeKbPermission(kbId, userId) {
-    const response = await fetch(`${API_BASE}/knowledge_base/${kbId}/permissions/${userId}`, {
-      method: 'DELETE',
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '删除权限失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/knowledge_base/${kbId}/permissions/${userId}`, '删除权限失败', { method: 'DELETE' })
   },
 
   // 文件
   async getSliceTypes() {
-    const response = await fetch(`${API_BASE}/files/slice-types`, {
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '获取切片方式失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/files/slice-types`, '获取切片方式失败')
   },
 
   async uploadFiles(knowledgeBaseId, files, tags = [], isPublic = false, sliceType = 'smart') {
@@ -453,17 +343,11 @@ export const api = {
       allowProcessing = false,
     } = options
 
-    const response = await fetch(`${API_BASE}/files/batch-delete`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify({
-        ids,
-        strict,
-        allow_processing: allowProcessing,
-      }),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '批量删除文件失败'))
-    return response.json()
+    return requestJson(
+      `${API_BASE}/files/batch-delete`,
+      '批量删除文件失败',
+      { method: 'POST', body: { ids, strict, allow_processing: allowProcessing } },
+    )
   },
 
   async getFiles(kbId, tag = null, pagination = {}) {
@@ -484,11 +368,7 @@ export const api = {
     if (params.length > 0) {
       url += `?${params.join('&')}`
     }
-    const response = await fetch(url, {
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error('获取文件列表失败')
-    return response.json()
+    return requestJson(url, '获取文件列表失败', { fixedError: true })
   },
 
   async getFileStats(options = {}) {
@@ -510,12 +390,7 @@ export const api = {
       params.append('include_unassigned', 'false')
     }
     const query = params.toString()
-    const response = await fetch(
-      `${API_BASE}/files/stats${query ? `?${query}` : ''}`,
-      { headers: getHeaders() }
-    )
-    if (!response.ok) throw new Error('获取文件状态统计失败')
-    return response.json()
+    return requestJson(`${API_BASE}/files/stats${query ? `?${query}` : ''}`, '获取文件状态统计失败', { fixedError: true })
   },
 
   async reparseFailedFiles(options = {}) {
@@ -535,21 +410,11 @@ export const api = {
       payload.kb_id = kbId ?? null
     }
 
-    const response = await fetch(`${API_BASE}/files/reparse-failed`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify(payload),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '重新解析失败文件失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/files/reparse-failed`, '重新解析失败文件失败', { method: 'POST', body: payload })
   },
 
   async getFile(id) {
-    const response = await fetch(`${API_BASE}/files/${id}`, {
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error('获取文件失败')
-    return response.json()
+    return requestJson(`${API_BASE}/files/${id}`, '获取文件失败', { fixedError: true })
   },
 
   async downloadFile(id) {
@@ -561,62 +426,32 @@ export const api = {
   },
 
   async updateFile(id, data) {
-    const response = await fetch(`${API_BASE}/files/${id}`, {
-      method: 'PUT',
-      headers: getHeaders(),
-      body: JSON.stringify(data),
-    })
-    if (!response.ok) throw new Error('更新文件失败')
-    return response.json()
+    return requestJson(`${API_BASE}/files/${id}`, '更新文件失败', { method: 'PUT', body: data, fixedError: true })
   },
 
   async moveFile(id, targetKbId) {
-    const response = await fetch(`${API_BASE}/files/${id}/move`, {
-      method: 'PUT',
-      headers: getHeaders(),
-      body: JSON.stringify({
-        target_kb_id: targetKbId ?? null,
-      }),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '移动文件失败'))
-    return response.json()
+    return requestJson(
+      `${API_BASE}/files/${id}/move`,
+      '移动文件失败',
+      { method: 'PUT', body: { target_kb_id: targetKbId ?? null } },
+    )
   },
 
   async getFileSlices(fileId) {
-    const response = await fetch(`${API_BASE}/files/${fileId}/slices`, {
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error('获取切片失败')
-    return response.json()
+    return requestJson(`${API_BASE}/files/${fileId}/slices`, '获取切片失败', { fixedError: true })
   },
 
   async updateSlices(fileId, slices) {
-    const response = await fetch(`${API_BASE}/files/${fileId}/slices`, {
-      method: 'PUT',
-      headers: getHeaders(),
-      body: JSON.stringify({ slices }),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '更新切片失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/files/${fileId}/slices`, '更新切片失败', { method: 'PUT', body: { slices } })
   },
 
   // 压缩文件
   async getArchiveEntries(id) {
-    const response = await fetch(`${API_BASE}/files/${id}/archive-entries`, {
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error('获取压缩文件列表失败')
-    return response.json()
+    return requestJson(`${API_BASE}/files/${id}/archive-entries`, '获取压缩文件列表失败', { fixedError: true })
   },
 
   async extractArchive(id, password = null) {
-    const response = await fetch(`${API_BASE}/files/${id}/archive-extract`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify({ password }),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '解压失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/files/${id}/archive-extract`, '解压失败', { method: 'POST', body: { password } })
   },
 
   async downloadArchiveEntry(id, path) {
@@ -629,7 +464,7 @@ export const api = {
   },
 
   // 知识图谱
-  async searchEntities(query = null, entityType = null, kbId = null, limit = 100, fileId = null) {
+  async searchEntities(query = null, entityType = null, kbId = null, limit = 100, fileId = null, signal) {
     let url = `${API_BASE}/graph/entities?limit=${limit}`
     if (query) {
       url += `&q=${encodeURIComponent(query)}`
@@ -643,11 +478,7 @@ export const api = {
     if (fileId) {
       url += `&file_id=${fileId}`
     }
-    const response = await fetch(url, {
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error('搜索实体失败')
-    return response.json()
+    return requestJson(url, '搜索实体失败', { fixedError: true, signal })
   },
 
   async getSubgraph(params = {}, signal) {
@@ -655,26 +486,18 @@ export const api = {
     for (const [key, value] of Object.entries(params)) {
       if (value !== null && value !== undefined && value !== '') query.set(key, value)
     }
-    const response = await fetch(`${API_BASE}/graph/subgraph?${query}`, { headers: getHeaders(), signal })
-    if (!response.ok) throw new Error('加载图谱失败')
-    return response.json()
+    return requestJson(`${API_BASE}/graph/subgraph?${query}`, '加载图谱失败', { signal, fixedError: true })
   },
 
   async getEdgeEvidence(id, signal) {
-    const response = await fetch(`${API_BASE}/graph/edges/${id}/evidence`, { headers: getHeaders(), signal })
-    if (!response.ok) throw new Error('加载关系来源失败')
-    return response.json()
+    return requestJson(`${API_BASE}/graph/edges/${id}/evidence`, '加载关系来源失败', { signal, fixedError: true })
   },
 
   async getEntity(id) {
-    const response = await fetch(`${API_BASE}/graph/entities/${id}`, {
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error('获取实体详情失败')
-    return response.json()
+    return requestJson(`${API_BASE}/graph/entities/${id}`, '获取实体详情失败', { fixedError: true })
   },
 
-  async getGraphStats(kbId = null, fileId = null) {
+  async getGraphStats(kbId = null, fileId = null, signal) {
     let url = `${API_BASE}/graph/stats`
     const params = []
     if (kbId) {
@@ -686,107 +509,53 @@ export const api = {
     if (params.length > 0) {
       url += '?' + params.join('&')
     }
-    const response = await fetch(url, {
-      headers: getHeaders(),
-    })
-    if (!response.ok) throw new Error('获取图谱统计失败')
-    return response.json()
+    return requestJson(url, '获取图谱统计失败', { fixedError: true, signal })
   },
 
   // 知识库 Wiki
   async getWikiIndex(kbId, signal) {
-    const response = await fetch(`${API_BASE}/wiki/index?${buildQuery({ kb_id: kbId })}`, {
-      headers: getHeaders(),
-      signal,
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '加载 Wiki 目录失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/wiki/index?${buildQuery({ kb_id: kbId })}`, '加载 Wiki 目录失败', { signal })
   },
 
   async getWikiPage(kbId, slug, signal) {
-    const response = await fetch(`${API_BASE}/wiki/page?${buildQuery({ kb_id: kbId, slug })}`, {
-      headers: getHeaders(),
-      signal,
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '加载 Wiki 页面失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/wiki/page?${buildQuery({ kb_id: kbId, slug })}`, '加载 Wiki 页面失败', { signal })
   },
 
   async listWikiPages(kbId, params = {}, signal) {
-    const response = await fetch(`${API_BASE}/wiki/pages?${buildQuery({ kb_id: kbId, ...params })}`, {
-      headers: getHeaders(),
-      signal,
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '加载 Wiki 页面列表失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/wiki/pages?${buildQuery({ kb_id: kbId, ...params })}`, '加载 Wiki 页面列表失败', { signal })
   },
 
   async searchWikiPages(kbId, q, limit = 20, signal) {
-    const response = await fetch(`${API_BASE}/wiki/search?${buildQuery({ kb_id: kbId, q, limit })}`, {
-      headers: getHeaders(),
-      signal,
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, 'Wiki 搜索失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/wiki/search?${buildQuery({ kb_id: kbId, q, limit })}`, 'Wiki 搜索失败', { signal })
   },
 
   async getWikiStatus(kbId, signal) {
-    const response = await fetch(`${API_BASE}/wiki/status?${buildQuery({ kb_id: kbId })}`, {
-      headers: getHeaders(),
-      signal,
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '加载 Wiki 状态失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/wiki/status?${buildQuery({ kb_id: kbId })}`, '加载 Wiki 状态失败', { signal })
   },
 
   async getWikiConfig(kbId, signal) {
-    const response = await fetch(`${API_BASE}/wiki/config?${buildQuery({ kb_id: kbId })}`, {
-      headers: getHeaders(),
-      signal,
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '加载 Wiki 配置失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/wiki/config?${buildQuery({ kb_id: kbId })}`, '加载 Wiki 配置失败', { signal })
   },
 
   async updateWikiConfig(payload) {
-    const response = await fetch(`${API_BASE}/wiki/config`, {
-      method: 'PUT',
-      headers: getHeaders(),
-      body: JSON.stringify(payload),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '保存 Wiki 配置失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/wiki/config`, '保存 Wiki 配置失败', { method: 'PUT', body: payload })
   },
 
   async rebuildWiki(kbId, fileId = null) {
-    const response = await fetch(`${API_BASE}/wiki/rebuild`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify({ kb_id: kbId, file_id: fileId }),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '触发 Wiki 重建失败'))
-    return response.json()
+    return requestJson(
+      `${API_BASE}/wiki/rebuild`,
+      '触发 Wiki 重建失败',
+      { method: 'POST', body: { kb_id: kbId, file_id: fileId } },
+    )
   },
 
   // 知识库 Wiki：人工编辑与版本管理
   async updateWikiPage(payload) {
-    const response = await fetch(`${API_BASE}/wiki/page`, {
-      method: 'PUT',
-      headers: getHeaders(),
-      body: JSON.stringify(payload),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '保存 Wiki 页面失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/wiki/page`, '保存 Wiki 页面失败', { method: 'PUT', body: payload })
   },
 
   async createWikiPage(payload) {
-    const response = await fetch(`${API_BASE}/wiki/page`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify(payload),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '新建 Wiki 页面失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/wiki/page`, '新建 Wiki 页面失败', { method: 'POST', body: payload })
   },
 
   async deleteWikiPage(kbId, slug) {
@@ -799,49 +568,34 @@ export const api = {
   },
 
   async listWikiRevisions(kbId, slug, limit = 50, signal) {
-    const response = await fetch(`${API_BASE}/wiki/revisions?${buildQuery({ kb_id: kbId, slug, limit })}`, {
-      headers: getHeaders(),
-      signal,
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '加载 Wiki 版本失败'))
-    return response.json()
+    return requestJson(
+      `${API_BASE}/wiki/revisions?${buildQuery({ kb_id: kbId, slug, limit })}`,
+      '加载 Wiki 版本失败',
+      { signal },
+    )
   },
 
   async getWikiRevision(kbId, slug, version, signal) {
-    const response = await fetch(`${API_BASE}/wiki/revision?${buildQuery({ kb_id: kbId, slug, version })}`, {
-      headers: getHeaders(),
-      signal,
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '加载 Wiki 版本详情失败'))
-    return response.json()
+    return requestJson(
+      `${API_BASE}/wiki/revision?${buildQuery({ kb_id: kbId, slug, version })}`,
+      '加载 Wiki 版本详情失败',
+      { signal },
+    )
   },
 
   async revertWikiPage(kbId, slug, version) {
-    const response = await fetch(`${API_BASE}/wiki/revert`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify({ kb_id: kbId, slug, version }),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '回滚 Wiki 页面失败'))
-    return response.json()
+    return requestJson(
+      `${API_BASE}/wiki/revert`,
+      '回滚 Wiki 页面失败',
+      { method: 'POST', body: { kb_id: kbId, slug, version } },
+    )
   },
 
   async lintWiki(kbId, signal) {
-    const response = await fetch(`${API_BASE}/wiki/lint?${buildQuery({ kb_id: kbId })}`, {
-      headers: getHeaders(),
-      signal,
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, 'Wiki 体检失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/wiki/lint?${buildQuery({ kb_id: kbId })}`, 'Wiki 体检失败', { signal })
   },
 
   async rebuildWikiLinks(kbId) {
-    const response = await fetch(`${API_BASE}/wiki/rebuild-links`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify({ kb_id: kbId }),
-    })
-    if (!response.ok) throw new Error(await readErrorMessage(response, '重建 Wiki 链接失败'))
-    return response.json()
+    return requestJson(`${API_BASE}/wiki/rebuild-links`, '重建 Wiki 链接失败', { method: 'POST', body: { kb_id: kbId } })
   },
 }

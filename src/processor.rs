@@ -20,7 +20,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::{
     fs,
-    io::{AsyncBufReadExt, AsyncReadExt},
+    io::AsyncReadExt,
     time,
 };
 
@@ -2168,14 +2168,8 @@ impl FileProcessor {
             tokio::task::spawn_blocking(move || -> anyhow::Result<(String, Vec<SliceWithPositions>)> {
                 let (full_content, full_segments) = Self::build_full_content_and_segments(&content_list);
                 let slices = match slice_type.as_str() {
-                    "fixed" => Self::fixed_slice_content_with_positions(&full_content, &full_segments)?,
-                    "paragraph" => Self::slice_content(&full_content, "paragraph")?
-                        .into_iter()
-                        .map(|content| {
-                            let is_image = content_looks_like_image_reference(&content);
-                            SliceWithPositions { content, positions: vec![], is_image }
-                        })
-                        .collect(),
+                    "fixed" => Self::fixed_slice_content_with_positions(&full_content, &full_segments),
+                    "paragraph" => Self::paragraph_slices(&full_content, &full_segments),
                     // smart、空值和未知类型统一使用结构化智能切片。
                     _ => Self::smart_slice_content_with_positions(&content_list)?,
                 };
@@ -2458,112 +2452,14 @@ impl FileProcessor {
         Ok(Result { content_list: content_list_json, images })
     }
 
-    /// 流式读取文本文件，边读边分片，避免一次性把整个文件载入内存。
-    async fn stream_text_file(path: &str, slice_type: &str) -> anyhow::Result<(String, Vec<String>)> {
-        use tokio::io::BufReader;
-
-        let file = tokio::fs::File::open(path).await?;
-        let mut reader = BufReader::new(file);
-        let mut full_content = String::new();
-        let mut slices = Vec::new();
-
-        match slice_type {
-            "paragraph" => {
-                let mut current = String::new();
-                loop {
-                    let mut line = String::new();
-                    let n = reader.read_line(&mut line).await?;
-                    if n == 0 {
-                        break;
-                    }
-
-                    let (content, term) = if line.ends_with("\r\n") {
-                        let c = line.drain(..line.len() - 2).collect::<String>();
-                        (c, "\r\n")
-                    } else if line.ends_with('\n') {
-                        let c = line.drain(..line.len() - 1).collect::<String>();
-                        (c, "\n")
-                    } else {
-                        (line, "")
-                    };
-
-                    full_content.push_str(&content);
-                    full_content.push_str(term);
-
-                    if content.trim().is_empty() {
-                        if !current.trim().is_empty() {
-                            slices.push(current.trim().to_string());
-                            current.clear();
-                        }
-                    } else {
-                        if !current.is_empty() {
-                            current.push_str(term);
-                        }
-                        current.push_str(&content);
-                    }
-                }
-                if !current.trim().is_empty() {
-                    slices.push(current.trim().to_string());
-                }
-            }
-            _ => {
-                let cfg = config::get();
-                let chunk_size = cfg.slice.smart_slice_max_chars;
-                let overlap = cfg.slice.fixed_slice_overlap_chars;
-                let mut buf: Vec<char> = Vec::new();
-
-                loop {
-                    let mut line = String::new();
-                    let n = reader.read_line(&mut line).await?;
-                    if n == 0 {
-                        break;
-                    }
-
-                    let (content, term) = if line.ends_with("\r\n") {
-                        let c = line.drain(..line.len() - 2).collect::<String>();
-                        (c, "\r\n")
-                    } else if line.ends_with('\n') {
-                        let c = line.drain(..line.len() - 1).collect::<String>();
-                        (c, "\n")
-                    } else {
-                        (line, "")
-                    };
-
-                    full_content.push_str(&content);
-                    full_content.push_str(term);
-
-                    for ch in content.chars().chain(term.chars()) {
-                        buf.push(ch);
-                        if buf.len() >= chunk_size {
-                            let slice: String = buf[..chunk_size].iter().collect();
-                            slices.push(slice);
-                            if overlap >= chunk_size || overlap == 0 {
-                                buf.clear();
-                            } else {
-                                let keep = buf.len() - overlap;
-                                buf.drain(0..keep);
-                            }
-                        }
-                    }
-                }
-
-                while !buf.is_empty() {
-                    let end = buf.len().min(chunk_size);
-                    let slice: String = buf[..end].iter().collect();
-                    slices.push(slice);
-                    if end == buf.len() {
-                        break;
-                    }
-                    if overlap >= end || overlap == 0 {
-                        break;
-                    }
-                    let keep = buf.len() - overlap;
-                    buf.drain(0..keep);
-                }
-            }
-        }
-
-        Ok((full_content, slices))
+    async fn read_text_file(path: &str, slice_type: &str) -> anyhow::Result<(String, Vec<String>)> {
+        let content = tokio::fs::read_to_string(path).await?;
+        let slice_type = slice_type.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let slices = Self::slice_content(&content, &slice_type)?;
+            Ok((content, slices))
+        })
+        .await?
     }
 
     /// 处理普通文本文件
@@ -2572,7 +2468,7 @@ impl FileProcessor {
             return Ok(());
         }
         let (content, slices) = timed_step_opt(timing.as_deref_mut(), "read_text_file", async {
-            Self::stream_text_file(&file.path, &file.slice_type).await
+            Self::read_text_file(&file.path, &file.slice_type).await
         })
         .await?;
         self.process_plain_text_content(file, content, slices, "Processing completed successfully", timing).await
@@ -2902,42 +2798,61 @@ impl FileProcessor {
             || filename_lower.ends_with(".webm")
     }
 
-    /// 根据 slice_type 对内容进行分片
-    fn slice_content(content: &str, slice_type: &str) -> anyhow::Result<Vec<String>> {
-        match slice_type {
-            "paragraph" => {
-                // 按段落分片（以双换行符分隔）
-                Ok(content.split("\n\n").map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| s.to_string()).collect())
+    /// 起止位置与 PDF 段落位置均以 Unicode 字符计数，字节偏移只用于截取原文。
+    fn fixed_windows(mut text: &str, size: usize, overlap: usize) -> impl Iterator<Item=(usize, usize, &str)> {
+        let size = size.max(1);
+        let overlap = if overlap < size { overlap } else { 0 };
+        let mut start = 0;
+        std::iter::from_fn(move || {
+            if text.is_empty() {
+                return None;
             }
-            _ => {
-                // 智能回退：纯文本没有结构化内容项，因此使用长度窗口保留上下文。
-                let cfg = config::get();
-                let chunk_size = cfg.slice.smart_slice_max_chars;
-                let overlap = cfg.slice.fixed_slice_overlap_chars;
+            let Some((end_byte, _)) = text.char_indices().nth(size) else {
+                let last = std::mem::take(&mut text);
+                return Some((start, start + last.chars().count(), last));
+            };
+            let chunk = &text[..end_byte];
+            let window = (start, start + size, chunk);
+            let step_byte =
+                if overlap == 0 { end_byte } else { chunk.char_indices().rev().nth(overlap - 1).unwrap().0 };
+            text = &text[step_byte..];
+            start += size - overlap;
+            Some(window)
+        })
+    }
 
-                let chars: Vec<char> = content.chars().collect();
-                let mut slices = Vec::new();
-                let mut start = 0;
-
-                while start < chars.len() {
-                    let end = std::cmp::min(start + chunk_size, chars.len());
-                    let slice: String = chars[start..end].iter().collect();
-                    slices.push(slice);
-
-                    if end >= chars.len() {
-                        break;
-                    }
-
-                    // 下一个切片从 end - overlap 开始，以实现重叠
-                    start = end.saturating_sub(overlap);
-                    if start >= end {
-                        break;
-                    }
+    fn paragraph_slices(content: &str, segments: &[Segment]) -> Vec<SliceWithPositions> {
+        let mut slices = Vec::new();
+        let (mut start_byte, mut start_char) = (0, 0);
+        let (mut end_byte, mut end_char) = (0, 0);
+        // 最后追加一个空行，统一处理文件末尾没有换行符的情况。
+        for line in content.split_inclusive('\n').chain(std::iter::once("")) {
+            if line.trim().is_empty() {
+                let text = content[start_byte..end_byte].trim();
+                if !text.is_empty() {
+                    slices.push(SliceWithPositions {
+                        content: text.to_string(),
+                        positions: Self::positions_for_range(segments, start_char, end_char),
+                        is_image: content_looks_like_image_reference(text),
+                    });
                 }
-
-                Ok(slices)
+                start_byte = end_byte + line.len();
+                start_char = end_char + line.chars().count();
             }
+            end_byte += line.len();
+            end_char += line.chars().count();
         }
+        slices
+    }
+
+    fn slice_content(content: &str, slice_type: &str) -> anyhow::Result<Vec<String>> {
+        if slice_type == "paragraph" {
+            return Ok(Self::paragraph_slices(content, &[]).into_iter().map(|slice| slice.content).collect());
+        }
+        let cfg = &config::get().slice;
+        Ok(Self::fixed_windows(content, cfg.smart_slice_max_chars, cfg.fixed_slice_overlap_chars)
+            .map(|(_, _, text)| text.to_string())
+            .collect())
     }
 
     fn build_full_content_and_segments(content_list: &[ContentItem]) -> (String, Vec<Segment>) {
@@ -2999,38 +2914,15 @@ impl FileProcessor {
         (full_content, segments)
     }
 
-    fn fixed_slice_content_with_positions(
-        content: &str, segments: &[Segment],
-    ) -> anyhow::Result<Vec<SliceWithPositions>> {
-        let cfg = config::get();
-        let chunk_size = cfg.slice.smart_slice_max_chars;
-        let overlap = cfg.slice.fixed_slice_overlap_chars;
-
-        let chars: Vec<char> = content.chars().collect();
-        let mut slices = Vec::new();
-        let mut start = 0;
-
-        while start < chars.len() {
-            let end = std::cmp::min(start + chunk_size, chars.len());
-            let slice: String = chars[start..end].iter().collect();
-            let positions = Self::positions_for_range(segments, start, end);
-            slices.push(SliceWithPositions {
-                content: slice.clone(),
-                positions,
-                is_image: content_looks_like_image_reference(&slice),
-            });
-
-            if end >= chars.len() {
-                break;
-            }
-
-            start = end.saturating_sub(overlap);
-            if start >= end {
-                break;
-            }
-        }
-
-        Ok(slices)
+    fn fixed_slice_content_with_positions(content: &str, segments: &[Segment]) -> Vec<SliceWithPositions> {
+        let cfg = &config::get().slice;
+        Self::fixed_windows(content, cfg.smart_slice_max_chars, cfg.fixed_slice_overlap_chars)
+            .map(|(start, end, text)| SliceWithPositions {
+                content: text.to_string(),
+                positions: Self::positions_for_range(segments, start, end),
+                is_image: content_looks_like_image_reference(text),
+            })
+            .collect()
     }
 
     fn smart_slice_content_with_positions(content_list: &[ContentItem]) -> anyhow::Result<Vec<SliceWithPositions>> {
@@ -4022,6 +3914,37 @@ mod tests {
         assert!(normalized.full_content.as_ref().unwrap().contains("/api/v1/knowledge/files/img.png"));
         assert_eq!(normalized.image_paths, vec!["img.png".to_string()]);
         Ok(())
+    }
+
+    #[test]
+    fn fixed_windows_cover_unicode_without_a_trailing_overlap_only_slice() {
+        for (size, overlap, expected) in [
+            (3, 0, vec!["甲乙丙", "丁戊己", "庚"]),
+            (3, 1, vec!["甲乙丙", "丙丁戊", "戊己庚"]),
+            (3, 3, vec!["甲乙丙", "丁戊己", "庚"]),
+            (3, 100, vec!["甲乙丙", "丁戊己", "庚"]),
+            (0, 0, vec!["甲", "乙", "丙", "丁", "戊", "己", "庚"]),
+        ] {
+            let slices: Vec<_> = FileProcessor::fixed_windows("甲乙丙丁戊己庚", size, overlap)
+                .take(8)
+                .map(|(_, _, text)| text)
+                .collect();
+            assert_eq!(slices, expected);
+        }
+    }
+
+    #[test]
+    fn paragraphs_preserve_line_breaks_and_pdf_positions() {
+        let text = "第一行\r\n第二行\r\n \r\n末段\n无尾换行";
+        let start = text[..text.find("末段").unwrap()].chars().count();
+        let position = SlicePosition { page_idx: 2, bbox: [1.0, 2.0, 3.0, 4.0], sheet_name: None, row_num: None };
+        let segments = [Segment { start, end: start + 2, positions: vec![position.clone()] }];
+        let slices = FileProcessor::paragraph_slices(text, &segments);
+        assert_eq!(slices.len(), 2);
+        assert_eq!(slices[0].content, "第一行\r\n第二行");
+        assert!(slices[0].positions.is_empty());
+        assert_eq!(slices[1].content, "末段\n无尾换行");
+        assert_eq!(slices[1].positions, vec![position]);
     }
 
     #[test]

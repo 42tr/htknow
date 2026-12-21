@@ -19,9 +19,9 @@ static BATCH_HTTP_CLIENT: Lazy<Client> =
     Lazy::new(|| Client::builder().connect_timeout(Duration::from_secs(5)).build().expect("embedding HTTP client"));
 
 #[derive(Debug, Serialize)]
-struct EmbeddingRequest {
-    model: String,
-    input: Vec<String>,
+struct EmbeddingRequest<'a, T> {
+    model: &'a str,
+    input: T,
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,52 +40,35 @@ struct EmbeddingData {
 pub async fn get_image_embedding_from_path(path: &str, text: Option<&str>) -> Result<Vec<f32>> {
     let file_name = std::path::Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or("image");
     let mime = mime_guess::from_path(path).first_or_octet_stream();
-    let cfg = config::get();
-    let url = cfg
-        .services
-        .image_embedding_url
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("image embedding URL is not configured"))?;
-
     let part = reqwest::multipart::Part::file(path)
         .await
         .with_context(|| format!("failed to open image file for embedding: {}", path))?
         .file_name(file_name.to_string())
         .mime_str(mime.essence_str())?;
-    let form = reqwest::multipart::Form::new().part("file", part).text("text", text.unwrap_or(file_name).to_string());
-
-    let response = with_api_key(HTTP_CLIENT.post(&url), cfg.services.image_embedding_key.as_deref())
-        .timeout(Duration::from_secs(cfg.search.embedding_timeout_secs))
-        .multipart(form)
-        .send()
-        .await
-        .with_context(|| {
-            format!(
-                "image embedding request failed: url={}, file={}, timeout={}s",
-                url, file_name, cfg.search.embedding_timeout_secs
-            )
-        })?;
-
-    handle_image_embedding_response(response).await
+    send_image_embedding(file_name, part, text).await
 }
 
 /// 获取图片的 embedding 向量（从文件内容）
 pub async fn get_image_embedding_from_bytes(
     file_name: &str, content_type: Option<&str>, bytes: Vec<u8>, text: Option<&str>,
 ) -> Result<Vec<f32>> {
-    let cfg = config::get();
-    let url = cfg
-        .services
-        .image_embedding_url
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("image embedding URL is not configured"))?;
     let mut part = reqwest::multipart::Part::bytes(bytes).file_name(file_name.to_string());
     if let Some(content_type) = content_type {
         part = part.mime_str(content_type)?;
     }
+    send_image_embedding(file_name, part, text).await
+}
+
+async fn send_image_embedding(file_name: &str, part: reqwest::multipart::Part, text: Option<&str>) -> Result<Vec<f32>> {
+    let cfg = config::get();
+    let url = cfg
+        .services
+        .image_embedding_url
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("image embedding URL is not configured"))?;
     let form = reqwest::multipart::Form::new().part("file", part).text("text", text.unwrap_or(file_name).to_string());
 
-    let response = with_api_key(HTTP_CLIENT.post(&url), cfg.services.image_embedding_key.as_deref())
+    let response = with_api_key(HTTP_CLIENT.post(url), cfg.services.image_embedding_key.as_deref())
         .timeout(Duration::from_secs(cfg.search.embedding_timeout_secs))
         .multipart(form)
         .send()
@@ -97,10 +80,6 @@ pub async fn get_image_embedding_from_bytes(
             )
         })?;
 
-    handle_image_embedding_response(response).await
-}
-
-async fn handle_image_embedding_response(response: reqwest::Response) -> Result<Vec<f32>> {
     if !response.status().is_success() {
         let status = response.status();
         let error_text = response.text().await.unwrap_or_default();
@@ -110,12 +89,11 @@ async fn handle_image_embedding_response(response: reqwest::Response) -> Result<
     let embedding_response: EmbeddingResponse =
         response.json().await.context("image embedding response decode failed")?;
 
-    embedding_response
-        .data
-        .into_iter()
-        .next()
-        .map(|data| data.embedding)
-        .ok_or_else(|| anyhow::anyhow!("No image embedding returned"))
+    single_vector(embedding_response, cfg.ai.image_embedding_dim)
+}
+
+fn single_vector(response: EmbeddingResponse, dimension: i32) -> Result<Vec<f32>> {
+    ordered_vectors(response, 1, dimension)?.pop().context("Missing embedding")
 }
 
 /// 获取文本的 embedding 向量
@@ -125,13 +103,11 @@ pub async fn get_embedding(text: &str) -> Result<Vec<f32>> {
     if query.is_empty() {
         anyhow::bail!("Embedding query cannot be empty");
     }
-    let request = EmbeddingRequest { model: cfg.ai.embedding_model.clone(), input: vec![query.to_string()] };
+    let request = EmbeddingRequest { model: &cfg.ai.embedding_model, input: [query] };
 
-    let cfg = config::get();
-    let embedding_url = Some(cfg.services.embedding_url.clone())
-        .filter(|url| !url.trim().is_empty())
-        .ok_or_else(|| anyhow::anyhow!("services.embedding_url is not configured"))?;
-    let response = with_api_key(HTTP_CLIENT.post(&embedding_url), cfg.services.embedding_key.as_deref())
+    let embedding_url = &cfg.services.embedding_url;
+    anyhow::ensure!(!embedding_url.trim().is_empty(), "services.embedding_url is not configured");
+    let response = with_api_key(HTTP_CLIENT.post(embedding_url), cfg.services.embedding_key.as_deref())
         .timeout(Duration::from_secs(cfg.search.embedding_timeout_secs))
         .json(&request)
         .send()
@@ -153,13 +129,7 @@ pub async fn get_embedding(text: &str) -> Result<Vec<f32>> {
 
     let embedding_response: EmbeddingResponse = response.json().await.context("embedding response decode failed")?;
 
-    let embedding = embedding_response
-        .data
-        .into_iter()
-        .next()
-        .map(|data| data.embedding)
-        .ok_or_else(|| anyhow::anyhow!("No embedding returned"))?;
-    Ok(embedding)
+    single_vector(embedding_response, cfg.ai.embedding_dim)
 }
 
 /// 批量获取文本向量；同时限制条数和字符数，保持结果与原文一一对应。
@@ -170,6 +140,7 @@ pub async fn get_embeddings(texts: &[String]) -> Result<Vec<Vec<f32>>> {
     let cfg = config::get();
     anyhow::ensure!(!cfg.services.embedding_url.trim().is_empty(), "services.embedding_url is not configured");
     let options = BatchOptions {
+        dimension: cfg.ai.embedding_dim,
         url: &cfg.services.embedding_url,
         model: &cfg.ai.embedding_model,
         api_key: cfg.services.embedding_key.as_deref(),
@@ -181,6 +152,7 @@ pub async fn get_embeddings(texts: &[String]) -> Result<Vec<Vec<f32>>> {
 }
 
 struct BatchOptions<'a> {
+    dimension: i32,
     url: &'a str,
     model: &'a str,
     /// 服务鉴权 Key，未配置时不附加 Authorization 头
@@ -269,7 +241,7 @@ async fn request_batch(
         texts.iter().map(|t| t.chars().count()).sum::<usize>(),
         options.timeout.as_secs_f64()
     );
-    let request = EmbeddingRequest { model: options.model.to_string(), input: texts.to_vec() };
+    let request = EmbeddingRequest { model: options.model, input: texts };
     let response = with_api_key(BATCH_HTTP_CLIENT.post(options.url), options.api_key)
         .timeout(options.timeout)
         .json(&request)
@@ -288,14 +260,14 @@ async fn request_batch(
         });
     }
     let response: EmbeddingResponse = response.json().await.map_err(|err| BatchFailure::transport(err, &context))?;
-    ordered_vectors(response, texts.len()).map_err(|err| BatchFailure {
+    ordered_vectors(response, texts.len(), options.dimension).map_err(|err| BatchFailure {
         error: anyhow::anyhow!("{context}: invalid response: {err:#}"),
         split: false,
         retry: false,
     })
 }
 
-fn ordered_vectors(response: EmbeddingResponse, count: usize) -> Result<Vec<Vec<f32>>> {
+fn ordered_vectors(response: EmbeddingResponse, count: usize, dimension: i32) -> Result<Vec<Vec<f32>>> {
     anyhow::ensure!(response.data.len() == count, "expected {count} vectors, got {}", response.data.len());
     let indexed = response.data.iter().any(|item| item.index.is_some());
     let mut ordered = vec![None; count];
@@ -303,7 +275,12 @@ fn ordered_vectors(response: EmbeddingResponse, count: usize) -> Result<Vec<Vec<
         let index = if indexed { item.index.context("mixed indexed and unindexed vectors")? } else { position };
         anyhow::ensure!(index < count, "vector index {index} is out of range");
         anyhow::ensure!(ordered[index].is_none(), "duplicate vector index {index}");
-        anyhow::ensure!(!item.embedding.is_empty(), "empty vector at index {index}");
+        anyhow::ensure!(
+            dimension > 0 && item.embedding.len() == dimension as usize,
+            "expected dimension {dimension} at index {index}, got {}",
+            item.embedding.len()
+        );
+        anyhow::ensure!(item.embedding.iter().all(|value| value.is_finite()), "non-finite vector at index {index}");
         ordered[index] = Some(item.embedding);
     }
     ordered.into_iter().map(|item| item.context("missing vector")).collect()
@@ -386,6 +363,7 @@ mod tests {
         for mode in ["large", "timeout", "transient"] {
             let url = format!("{root}/{mode}");
             let options = BatchOptions {
+                dimension: 2,
                 url: &url,
                 model: "test",
                 api_key: None,
@@ -407,6 +385,7 @@ mod tests {
         ] {
             let url = format!("{root}/{mode}");
             let options = BatchOptions {
+                dimension: 2,
                 url: &url,
                 model: "test",
                 api_key: None,
@@ -424,6 +403,7 @@ mod tests {
         let url = format!("http://{}/closed", closed.local_addr().unwrap());
         drop(closed);
         let options = BatchOptions {
+            dimension: 2,
             url: &url,
             model: "test",
             api_key: None,
@@ -464,6 +444,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
         let options = BatchOptions {
+            dimension: 1,
             url: &url,
             model: "test",
             api_key: Some("  secret-key  "),
@@ -479,6 +460,16 @@ mod tests {
     }
 
     #[test]
+    fn single_response_checks_count_index_dimension_and_finite_values() {
+        let vector = |index, embedding| EmbeddingResponse { data: vec![EmbeddingData { index, embedding }] };
+        assert!(single_vector(EmbeddingResponse { data: vec![] }, 2).is_err());
+        assert!(single_vector(vector(Some(1), vec![1.0, 2.0]), 2).is_err());
+        assert!(single_vector(vector(None, vec![1.0]), 2).is_err());
+        assert!(single_vector(vector(None, vec![1.0, f32::INFINITY]), 2).is_err());
+        assert_eq!(single_vector(vector(None, vec![1.0, 2.0]), 2).unwrap(), vec![1.0, 2.0]);
+    }
+
+    #[test]
     fn embedding_response_rejects_ambiguous_indices() {
         for data in [
             json!([{"index":0,"embedding":[1.0]}, {"index":0,"embedding":[2.0]}]),
@@ -487,9 +478,9 @@ mod tests {
             json!([{"index":0,"embedding":[]}, {"index":1,"embedding":[2.0]}]),
         ] {
             let response = serde_json::from_value(json!({"data":data})).unwrap();
-            assert!(ordered_vectors(response, 2).is_err());
+            assert!(ordered_vectors(response, 2, 1).is_err());
         }
         let response = serde_json::from_value(json!({"data":[{"embedding":[1.0]},{"embedding":[2.0]}]})).unwrap();
-        assert_eq!(ordered_vectors(response, 2).unwrap(), vec![vec![1.0], vec![2.0]]);
+        assert_eq!(ordered_vectors(response, 2, 1).unwrap(), vec![vec![1.0], vec![2.0]]);
     }
 }

@@ -2576,6 +2576,9 @@ pub struct Slice {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateSliceItem {
     pub id: i64,
+    /// 编辑前的内容。旧客户端可以省略。
+    #[serde(default)]
+    pub expected_content: Option<String>,
     pub content: String,
 }
 
@@ -2675,6 +2678,48 @@ pub async fn get_slices(
     Ok(Json(slices))
 }
 
+/// 尽量保留正文原有的段落间隔，并在定长切片交界处只保留一份重叠文字。
+/// 自定义解析器的全文和切片不一定能对应，这时由调用方按切片顺序合并。
+fn edit_original_text(original: &str, pairs: &[(&str, &str)], overlap: usize) -> Option<String> {
+    let mut result = String::with_capacity(original.len());
+    let mut end = 0;
+    let mut tail = "";
+    for &(before, after) in pairs {
+        if before.is_empty() {
+            return None;
+        }
+        let mut replacement = after;
+        if !tail.is_empty() && before.starts_with(tail) && original[end - tail.len()..].starts_with(before) {
+            if result.ends_with(tail) {
+                result.truncate(result.len() - tail.len());
+            } else if let Some(rest) = after.strip_prefix(tail) {
+                replacement = rest;
+            } else {
+                // 相邻两片都更改了边界，保留双方修改。
+                result.push_str("\n\n");
+            }
+            end += before.len() - tail.len();
+        } else {
+            let gap = original[end..].find(before)?;
+            result.push_str(&original[end..end + gap]);
+            end += gap + before.len();
+        }
+        result.push_str(replacement);
+        tail = if overlap > 0 {
+            before
+                .char_indices()
+                .rev()
+                .nth(overlap - 1)
+                .filter(|(index, _)| *index > 0)
+                .map_or("", |(index, _)| &before[index..])
+        } else {
+            ""
+        };
+    }
+    result.push_str(&original[end..]);
+    Some(result)
+}
+
 /// 批量更新文件切片内容
 #[utoipa::path(
     put,
@@ -2689,7 +2734,8 @@ pub async fn get_slices(
         (status = 200, description = "成功更新切片", body = Vec<Slice>),
         (status = 400, description = "请求参数错误"),
         (status = 403, description = "无权限"),
-        (status = 404, description = "文件或切片不存在")
+        (status = 404, description = "文件或切片不存在"),
+        (status = 409, description = "切片已被修改")
     ),
     security(
         ("x-user-id" = []),
@@ -2734,75 +2780,124 @@ pub async fn update_slices(
         ));
     }
 
-    // 3. 校验 content 非空
+    let mut requested_ids = HashSet::new();
     for item in &req.slices {
+        if !requested_ids.insert(item.id) {
+            return Err(ApiError::BadRequest(format!("Duplicate slice id: {}", item.id)));
+        }
         if item.content.trim().is_empty() {
             return Err(ApiError::BadRequest(format!("Slice {} content cannot be empty", item.id)));
         }
     }
 
-    // 4. 校验 slice id 存在且属于该文件
-    let requested_ids: Vec<i64> = req.slices.iter().map(|s| s.id).collect();
-    let existing_ids_ordered: Vec<i64> =
-        sqlx::query_scalar("SELECT id FROM slices WHERE file_id = ? ORDER BY id").bind(id).fetch_all(&pool).await?;
-    let existing_contents = crate::slice_content::read_all(id).await?;
-    let existing_slices: Vec<(i64, String)> = existing_ids_ordered
-        .iter()
-        .map(|slice_id| (*slice_id, existing_contents.get(slice_id).cloned().unwrap_or_default()))
-        .collect();
-    let existing_ids: std::collections::HashSet<i64> = existing_slices.iter().map(|(id, _)| *id).collect();
+    // 提交时即使请求断开也要完成正文替换或回滚。
+    spawn(save_slice_edits(pool.clone(), search_engine, file, req))
+        .await
+        .map_err(|err| ApiError::internal(format!("Slice update task failed: {err}")))??;
+    get_slices(State(pool), Path(id), Extension(auth_user)).await
+}
 
+async fn save_slice_edits(
+    pool: SqlitePool, search_engine: SearchEngine, file: File, req: UpdateSlicesReq,
+) -> ApiResult<()> {
+    // 单独串行化同一文件的编辑直到索引更新完成，避免旧请求最后写回过期向量。
+    static EDITS: [tokio::sync::Mutex<()>; 64] = [const { tokio::sync::Mutex::const_new(()) }; 64];
+    let id = file.id;
+    let _edit = EDITS[id as usize % EDITS.len()].lock().await;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let current: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM files WHERE id = ? AND status = 1 AND artifact_id IS ? AND kb_id IS ?
+         AND parse_run_id IS ?)",
+    )
+    .bind(id)
+    .bind(file.artifact_id)
+    .bind(file.kb_id)
+    .bind(&file.parse_run_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !current {
+        return Err(ApiError::Conflict("File changed while editing".into()));
+    }
+    let guard = crate::slice_content::lock(id).await;
+    let ordered_ids: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM slices WHERE file_id = ? ORDER BY id").bind(id).fetch_all(&mut *tx).await?;
+    if let Some(missing) = req.slices.iter().find(|item| ordered_ids.binary_search(&item.id).is_err()) {
+        return Err(ApiError::NotFound(format!("Slice {} not found", missing.id)));
+    }
+    let previous = crate::slice_content::read_all(id).await?;
     for item in &req.slices {
-        if !existing_ids.contains(&item.id) {
-            return Err(ApiError::NotFound(format!("Slice {} not found", item.id)));
+        if let Some(expected) = &item.expected_content {
+            let current = previous
+                .get(&item.id)
+                .ok_or_else(|| ApiError::internal(format!("Missing content for slice {}", item.id)))?;
+            if current != expected && current != &item.content {
+                return Err(ApiError::Conflict("切片已被修改，请保留草稿并刷新后重试。".into()));
+            }
         }
     }
-
-    // 5. 构建 id -> new content 映射
-    let mut content_map: std::collections::HashMap<i64, String> =
-        req.slices.into_iter().map(|s| (s.id, s.content)).collect();
-
-    // 6. 正文包使用原子 rename 更新，数据库只更新时间戳。
-    let mut tx = pool.begin().await?;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-
-    let changed: Vec<(i64, String)> = requested_ids
-        .iter()
-        .map(|slice_id| (*slice_id, content_map.get(slice_id).cloned().unwrap_or_default()))
-        .collect();
-    crate::slice_content::upsert_many(id, &changed).await?;
-    if !requested_ids.is_empty() {
-        let mut qb = QueryBuilder::<Sqlite>::new("UPDATE slices SET updated_at = ");
-        qb.push_bind(now).push(" WHERE file_id = ").push_bind(id).push(" AND id IN (");
-        crate::db::push_i64_list(&mut qb, &requested_ids);
-        qb.push(")");
-        qb.build().execute(&mut *tx).await?;
+    let mut contents = previous.clone();
+    let updates: Vec<_> =
+        req.slices.into_iter().filter(|s| previous.get(&s.id) != Some(&s.content)).map(|s| (s.id, s.content)).collect();
+    if updates.is_empty() {
+        return Ok(());
     }
-
-    // 重新拼接完整内容：使用最新切片内容
-    let full_content = existing_slices
+    contents.extend(updates.iter().cloned());
+    let pairs = ordered_ids
         .iter()
-        .map(|(slice_id, content)| content_map.get(slice_id).cloned().unwrap_or_else(|| content.clone()))
-        .collect::<Vec<_>>()
-        .join("\n\n");
-
-    sqlx::query("UPDATE files SET updated_at = ? WHERE id = ?").bind(now).bind(id).execute(&mut *tx).await?;
+        .map(|slice_id| {
+            let after = contents
+                .get(slice_id)
+                .ok_or_else(|| ApiError::internal(format!("Missing content for slice {slice_id}")))?;
+            Ok((previous.get(slice_id).map_or("", String::as_str), after.as_str()))
+        })
+        .collect::<ApiResult<Vec<_>>>()?;
+    let slice_cfg = &config::get().slice;
+    let overlap =
+        if file.slice_type == "paragraph" || slice_cfg.fixed_slice_overlap_chars >= slice_cfg.smart_slice_max_chars {
+            0
+        } else {
+            slice_cfg.fixed_slice_overlap_chars
+        };
+    let full_content = crate::file_content::read(id)
+        .await?
+        .and_then(|original| edit_original_text(&original, &pairs, overlap))
+        .unwrap_or_else(|| pairs.iter().map(|(_, after)| *after).collect::<Vec<_>>().join("\n\n"));
+    let staged_slices = crate::content_store::StagedContent::new(
+        crate::slice_content::content_path(id),
+        &serde_json::to_vec(&contents)?,
+    )
+    .await?;
+    let staged_full =
+        crate::content_store::StagedContent::new(crate::file_content::content_path(id), full_content.as_bytes())
+            .await?;
+    for (slice_id, content) in &updates {
+        sqlx::query("UPDATE slices SET is_image = ?, updated_at = strftime('%s','now') WHERE id = ? AND file_id = ?")
+            .bind(crate::search::content_looks_like_image_reference(content))
+            .bind(slice_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("UPDATE files SET updated_at = strftime('%s','now') WHERE id = ?").bind(id).execute(&mut *tx).await?;
+    sqlx::query(
+        "UPDATE parse_artifacts SET full_content = ?, updated_at = strftime('%s','now') WHERE source_file_id = ?",
+    )
+    .bind(&full_content)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    let changed_slices = staged_slices.replace().await?;
+    let changed_full = staged_full.replace().await?;
     tx.commit().await?;
-    crate::file_content::write(id, &full_content).await?;
-
-    // 7. 同步搜索索引（事务外，失败仅记录 warning）
-    let updates: Vec<(i64, String)> = requested_ids
-        .iter()
-        .map(|slice_id| (*slice_id, content_map.remove(slice_id).unwrap_or_default()))
-        .filter(|(_, content)| !content.is_empty())
-        .collect();
+    changed_slices.commit();
+    changed_full.commit();
+    drop(guard);
 
     if let Err(e) = search_engine.update_slices(id, file.kb_id, updates).await {
         warn!("Failed to update slice search index for file {}: {}", id, e);
     }
 
-    // 8. 返回更新后的切片列表
-    get_slices(State(pool), Path(id), Extension(auth_user)).await
+    Ok(())
 }
 
 /// 获取单个切片的高亮位置信息
@@ -3359,6 +3454,22 @@ pub async fn excel_data(
 // 压缩文件相关 API
 // ============================================================================
 
+async fn readable_archive(pool: &SqlitePool, id: i64, auth_user: &AuthUser) -> ApiResult<File> {
+    let file: File = sqlx::query_as(&format!("SELECT {} FROM files WHERE id = ?", FILE_COLS_NO_CONTENT))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("File not found".into()))?;
+
+    ensure_file_readable(pool, &file, auth_user).await?;
+
+    if !archive::is_archive_file(&file.filename) {
+        return Err(ApiError::BadRequest("File is not an archive".to_string()));
+    }
+
+    Ok(file)
+}
+
 /// 获取压缩文件内容列表
 #[utoipa::path(
     get,
@@ -3381,16 +3492,7 @@ pub async fn excel_data(
 pub async fn archive_entries(
     State(pool): State<SqlitePool>, Path(id): Path<i64>, Extension(auth_user): Extension<AuthUser>,
 ) -> ApiResult<Json<Vec<ArchiveEntry>>> {
-    let file: File = sqlx::query_as(&format!("SELECT {} FROM files WHERE id = ?", FILE_COLS_NO_CONTENT))
-        .bind(id)
-        .fetch_one(&pool)
-        .await?;
-
-    ensure_file_readable(&pool, &file, &auth_user).await?;
-
-    if !archive::is_archive_file(&file.filename) {
-        return Err(ApiError::BadRequest("File is not an archive".to_string()));
-    }
+    readable_archive(&pool, id, &auth_user).await?;
 
     let entries: Vec<ArchiveEntry> = sqlx::query_as(
         "SELECT id, file_id, entry_path, size, is_directory FROM archive_entries WHERE file_id = ? ORDER BY entry_path",
@@ -3426,48 +3528,23 @@ pub async fn archive_extract(
     State(pool): State<SqlitePool>, Path(id): Path<i64>, Extension(auth_user): Extension<AuthUser>,
     Json(req): Json<ArchiveExtractReq>,
 ) -> ApiResult<Json<ExtractResult>> {
-    let file: File = sqlx::query_as(&format!("SELECT {} FROM files WHERE id = ?", FILE_COLS_NO_CONTENT))
-        .bind(id)
-        .fetch_one(&pool)
-        .await?;
-
-    ensure_file_readable(&pool, &file, &auth_user).await?;
-
-    if !archive::is_archive_file(&file.filename) {
-        return Err(ApiError::BadRequest("File is not an archive".to_string()));
-    }
+    let file = readable_archive(&pool, id, &auth_user).await?;
 
     let cfg = config::get();
-    let dest_dir = std::path::Path::new(&cfg.storage.archives_path).join(id.to_string());
-
-    // 清理已有解压内容
-    if let Err(e) = archive::cleanup_archive_dir(&cfg.storage.archives_path, id) {
-        warn!("Failed to cleanup existing archive dir for file {}: {}", id, e);
-    }
-
-    // 清理数据库中已有记录
-    sqlx::query("DELETE FROM archive_entries WHERE file_id = ?").bind(id).execute(&pool).await?;
-
-    // 执行解压
-    let password = req.password.clone();
+    fs::create_dir_all(&cfg.storage.archives_path).await?;
+    // 在同一文件系统里解压到临时目录。密码错误或解压失败时不动现有内容。
     let file_path = file.path.clone();
     let filename = file.filename.clone();
-    info!(
-        "archive_extract: starting extraction for file_id={}, path={:?}, filename={:?}, password_provided={}",
-        id,
-        file_path,
-        filename,
-        password.is_some()
-    );
-    let entries = match tokio::task::spawn_blocking(move || {
-        archive::extract_archive(&file_path, dest_dir.to_string_lossy().as_ref(), &filename, password.as_deref(), id)
+    let (stage, entries) = match tokio::task::spawn_blocking(move || {
+        let stage = tempfile::Builder::new().prefix("extract-").tempdir_in(&cfg.storage.archives_path)?;
+        let staged = stage.path().join("new");
+        let entries =
+            archive::extract_archive(&file_path, &staged.to_string_lossy(), &filename, req.password.as_deref(), id)?;
+        Ok::<_, archive::ArchiveError>((stage, entries))
     })
     .await
     {
-        Ok(Ok(entries)) => {
-            info!("archive_extract: extraction succeeded for file_id={}, entries={}", id, entries.len());
-            entries
-        }
+        Ok(Ok(result)) => result,
         Ok(Err(archive::ArchiveError::PasswordRequired)) => {
             info!("archive_extract: password required for file_id={}", id);
             return Ok(Json(ExtractResult { entries: vec![], needs_password: true }));
@@ -3482,17 +3559,31 @@ pub async fn archive_extract(
         }
     };
 
-    // 写入数据库：批量 INSERT 的多个 chunk 与末尾的 meta 更新合并进单个事务，
-    // 把多次提交合成一次 fsync，并保证 entries 与 meta 的原子性。
-    let meta = serde_json::json!({
-        "archive": {
-            "extracted": true,
-            "needs_password": false,
-            "entry_count": entries.len()
-        }
-    });
+    // 即便客户端在提交时断开连接，也要完成目录切换或回滚。
+    spawn(publish_archive(pool, file, stage, entries))
+        .await
+        .map_err(|err| ApiError::internal(format!("Archive publish task failed: {err}")))?
+}
 
-    let mut tx = pool.begin().await?;
+async fn publish_archive(
+    pool: SqlitePool, file: File, stage: tempfile::TempDir, entries: Vec<ArchiveEntry>,
+) -> ApiResult<Json<ExtractResult>> {
+    let id = file.id;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let current: Option<String> = sqlx::query_scalar("SELECT meta FROM files WHERE id = ? AND filename = ?")
+        .bind(id)
+        .bind(&file.filename)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("File removed or renamed during extraction".into()))?;
+    let mut meta = parse_meta_object(current.as_deref());
+    meta.insert(
+        "archive".into(),
+        serde_json::json!({
+            "extracted": true, "needs_password": false, "entry_count": entries.len()
+        }),
+    );
+    sqlx::query("DELETE FROM archive_entries WHERE file_id = ?").bind(id).execute(&mut *tx).await?;
     if !entries.is_empty() {
         let binds_per_row = 4_usize;
         let max_vars = 999_usize;
@@ -3510,12 +3601,44 @@ pub async fn archive_extract(
         }
     }
     sqlx::query("UPDATE files SET meta = ?, updated_at = strftime('%s','now') WHERE id = ?")
-        .bind(meta.to_string())
+        .bind(serde_json::to_string(&meta)?)
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
 
+    let dest = std::path::Path::new(&config::get().storage.archives_path).join(id.to_string());
+    let backup = stage.path().join("old");
+    let staged = stage.path().join("new");
+    let had_previous = fs::try_exists(&dest).await?;
+    if had_previous {
+        fs::rename(&dest, &backup).await?;
+    }
+    let result: ApiResult<()> = async {
+        fs::rename(&staged, &dest).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    .await;
+    if let Err(err) = result {
+        let restore: std::io::Result<()> = async {
+            if fs::try_exists(&dest).await? {
+                fs::rename(&dest, &staged).await?;
+            }
+            if had_previous {
+                fs::rename(&backup, &dest).await?;
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(restore_err) = restore {
+            let saved = stage.keep();
+            error!("Failed to restore archive {id}: {restore_err}. Saved data at {}", saved.display());
+        }
+        return Err(err);
+    }
+    if let Err(err) = tokio::task::spawn_blocking(move || drop(stage)).await {
+        warn!("Archive temporary directory cleanup failed: {err}");
+    }
     Ok(Json(ExtractResult { entries, needs_password: false }))
 }
 
@@ -3543,16 +3666,7 @@ pub async fn archive_download(
     State(pool): State<SqlitePool>, Path(id): Path<i64>, Query(query): Query<ArchiveDownloadQuery>,
     Extension(auth_user): Extension<AuthUser>,
 ) -> Result<(StatusCode, [(header::HeaderName, String); 3], Body), ApiError> {
-    let file: File = sqlx::query_as(&format!("SELECT {} FROM files WHERE id = ?", FILE_COLS_NO_CONTENT))
-        .bind(id)
-        .fetch_one(&pool)
-        .await?;
-
-    ensure_file_readable(&pool, &file, &auth_user).await?;
-
-    if !archive::is_archive_file(&file.filename) {
-        return Err(ApiError::BadRequest("File is not an archive".to_string()));
-    }
+    let file = readable_archive(&pool, id, &auth_user).await?;
 
     // 安全检查：防止目录遍历
     let entry_path = query.path.trim();
@@ -3610,4 +3724,24 @@ pub async fn archive_download(
         ],
         body,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::edit_original_text;
+
+    #[test]
+    fn editing_slices_preserves_separators_and_unicode_overlap() {
+        let full = "  甲\r\n\r\n乙\n";
+        assert_eq!(edit_original_text(full, &[("甲", "甲"), ("乙", "丙")], 0).as_deref(), Some("  甲\r\n\r\n丙\n"));
+        let full = "甲乙丙丁戊己";
+        for (a, b, expected) in [
+            ("一乙丙丁", "丙丁戊己", "一乙丙丁戊己"),
+            ("甲乙丙二", "丙丁戊己", "甲乙丙二戊己"),
+            ("甲乙丙丁", "三丁戊己", "甲乙三丁戊己"),
+        ] {
+            assert_eq!(edit_original_text(full, &[("甲乙丙丁", a), ("丙丁戊己", b)], 2).as_deref(), Some(expected));
+        }
+        assert!(edit_original_text("自定义全文", &[("切片", "新切片")], 0).is_none());
+    }
 }
