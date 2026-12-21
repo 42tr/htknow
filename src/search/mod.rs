@@ -843,19 +843,7 @@ impl SearchEngine {
     pub async fn write(
         &self, doc: tantivy_engine::Document, image_embedding: Option<Arc<Vec<f32>>>,
     ) -> anyhow::Result<()> {
-        {
-            let _guard = self.index_write_lock.lock().await;
-            self.index_writer.write_batch(vec![doc.clone()]).await?;
-            reload_reader(&self.index_reader, "index")?;
-        }
-
-        let mut lancedb_doc = lancedb::Document::new(doc.id, doc.file_id, doc.kb_id, doc.content);
-        lancedb_doc = lancedb_doc.with_is_image(doc.is_image);
-        if let Some(image_embedding) = image_embedding {
-            lancedb_doc = lancedb_doc.with_image_embedding(image_embedding);
-        }
-        lancedb::write_documents(lancedb_doc).await?;
-        Ok(())
+        self.append_slices(vec![doc], vec![image_embedding], true).await
     }
 
     /// 批量写入切片到默认索引与 LanceDB。
@@ -865,6 +853,13 @@ impl SearchEngine {
     pub async fn write_batch(
         &self, docs: Vec<tantivy_engine::Document>, image_embeddings: Vec<Option<Arc<Vec<f32>>>>,
     ) -> anyhow::Result<()> {
+        self.append_slices(docs, image_embeddings, false).await
+    }
+
+    async fn append_slices(
+        &self, docs: Vec<tantivy_engine::Document>, image_embeddings: Vec<Option<Arc<Vec<f32>>>>, reload: bool,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(docs.len() == image_embeddings.len(), "Expected one image embedding slot per slice");
         if docs.is_empty() {
             return Ok(());
         }
@@ -872,23 +867,25 @@ impl SearchEngine {
         {
             let _guard = self.index_write_lock.lock().await;
             self.index_writer.write_batch(docs.clone()).await?;
+            if reload {
+                reload_reader(&self.index_reader, "index")?;
+            }
         }
 
         let lancedb_docs: Vec<lancedb::Document> = docs
-            .iter()
-            .zip(image_embeddings.iter())
+            .into_iter()
+            .zip(image_embeddings)
             .map(|(doc, image_embedding)| {
-                let mut lancedb_doc = lancedb::Document::new(doc.id, doc.file_id, doc.kb_id, doc.content.clone());
+                let mut lancedb_doc = lancedb::Document::new(doc.id, doc.file_id, doc.kb_id, doc.content);
                 lancedb_doc = lancedb_doc.with_is_image(doc.is_image);
                 if let Some(embedding) = image_embedding {
-                    lancedb_doc = lancedb_doc.with_image_embedding(embedding.clone());
+                    lancedb_doc = lancedb_doc.with_image_embedding(embedding);
                 }
                 lancedb_doc
             })
             .collect();
 
-        lancedb::write_documents_batch(lancedb_docs).await?;
-        Ok(())
+        lancedb::write_documents_batch(lancedb_docs).await
     }
 
     pub async fn write_summary(&self, file_id: i64, kb_id: Option<i64>, summary: String) -> anyhow::Result<()> {
@@ -911,13 +908,27 @@ impl SearchEngine {
         }
 
         let slice_ids: Vec<i64> = updates.iter().map(|(id, _)| *id).collect();
-        let docs: Vec<tantivy_engine::Document> = updates
-            .into_iter()
-            .map(|(id, content)| {
-                let is_image = content_looks_like_image_reference(&content);
-                tantivy_engine::Document::new(id, file_id, kb_id, content).with_is_image(is_image)
-            })
-            .collect();
+        // 按切片 ID 删除会清除全部投影。与重建保持一致，恢复所有引用该源文件的文档。
+        let refs: Vec<(i64, Option<i64>)> = if let Some(pool) = &self.pool {
+            sqlx::query_as(
+                "SELECT DISTINCT f.id, f.kb_id FROM files f JOIN parse_artifacts a ON f.artifact_id = a.id
+                 WHERE a.source_file_id = ? AND f.id <> ?",
+            )
+            .bind(file_id)
+            .bind(file_id)
+            .fetch_all(pool)
+            .await?
+        } else {
+            Vec::new()
+        };
+        let mut docs = Vec::with_capacity(updates.len() * (1 + refs.len()));
+        for (id, content) in updates {
+            let is_image = content_looks_like_image_reference(&content);
+            for &(target, kb) in &refs {
+                docs.push(tantivy_engine::Document::new(id, target, kb, content.clone()).with_is_image(is_image));
+            }
+            docs.push(tantivy_engine::Document::new(id, file_id, kb_id, content).with_is_image(is_image));
+        }
 
         // 1. 默认索引：删除旧 slice 文档并写入新文档，随后 reload reader
         {

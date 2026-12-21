@@ -126,4 +126,20 @@ async fn rebuilds_keep_shared_artifact_projections_and_writer_stays_usable() {
     let index = htknow::search::tantivy_engine::open_existing(&path).unwrap();
     let on_disk_docs = index.reader().unwrap().searcher().num_docs();
     assert_eq!(on_disk_docs, 2, "on-disk index should hold exactly source_a and source_b projections");
+
+    // 编辑源切片时，不能因按切片 ID 移除旧文档而丢失复用文件。
+    let (source, reused, slice) = insert_shared_artifact(&pool, "beforeedit").await;
+    engine.maybe_rebuild_tantivy_from_db().await.unwrap();
+    let kb = sqlx::query_scalar("SELECT kb_id FROM files WHERE id = ?").bind(source).fetch_one(&pool).await.unwrap();
+    htknow::slice_content::upsert_many(source, &[(slice, "afteredit".into())]).await.unwrap();
+    engine.update_slices(source, kb, vec![(slice, "afteredit".into())]).await.unwrap();
+    let index = htknow::search::tantivy_engine::open_existing(&path).unwrap();
+    let reader = index.reader().unwrap();
+    let results =
+        htknow::search::tantivy_engine::search_sync(&reader, &index.schema(), "afteredit", None, None, None, None)
+            .unwrap();
+    let mut files: Vec<_> = results.into_iter().map(|hit| hit.file_id).collect();
+    files.sort_unstable();
+    assert_eq!(files, vec![source, reused]);
+    assert_eq!(hit_file_ids(&engine, "afteredit").await, files);
 }

@@ -281,15 +281,6 @@ pub(super) async fn recover_named_table(storage_path: &str, table_name: &str, sc
     create_empty_named_table(table_name, schema).await
 }
 
-pub async fn write_documents(doc: Document) -> Result<()> {
-    let table = get_table()?;
-    let schema = create_schema();
-    let batch = create_record_batch(vec![doc], &schema).await?;
-    table.add(batch).execute().await?;
-    on_write_may_need_optimize();
-    Ok(())
-}
-
 /// 批量写入文档，一次性获取 embeddings 并写入
 pub async fn write_documents_batch(docs: Vec<Document>) -> Result<()> {
     write_documents_batch_inner(docs, true).await
