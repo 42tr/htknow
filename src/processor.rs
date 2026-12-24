@@ -213,6 +213,38 @@ struct MinerUResultItem {
     images: HashMap<String, String>,
 }
 
+/// 解析 /file_parse 线协议响应体。
+///
+/// 兼容两种 results 形态（map / list）。list 形态下任何非空且非 success 的 status
+/// （如 OpenDataLoader 兼容服务在解析失败时返回的 failed）都视为失败并透传上游 error，
+/// 避免把空的 content_list 继续解析成 JSON 而报出「EOF while parsing a value」。
+fn mineru_result_from_body(body_bytes: &[u8]) -> anyhow::Result<Result> {
+    let mineru_response: MinerUResponse = serde_json::from_slice(body_bytes).map_err(|e| {
+        let body_text = String::from_utf8_lossy(body_bytes);
+        anyhow::anyhow!("MinerU API response decode failed: {} - {}", e, body_text)
+    })?;
+    match mineru_response.results {
+        MinerUResults::Map(results) => {
+            results.into_values().next().ok_or_else(|| anyhow::anyhow!("MinerU API returned empty results"))
+        }
+        MinerUResults::List(results) => {
+            if let Some(item) = results.iter().find(|item| !item.status.is_empty() && item.status != "success") {
+                let mut error_msg = item.error.clone();
+                if error_msg.is_empty() {
+                    error_msg = format!("MinerU API returned status {:?}", item.status);
+                }
+                if !item.filename.is_empty() {
+                    error_msg = format!("{} (file: {})", error_msg, item.filename);
+                }
+                return Err(anyhow::anyhow!("MinerU API failed: {}", error_msg));
+            }
+            let first =
+                results.into_iter().next().ok_or_else(|| anyhow::anyhow!("MinerU API returned empty results"))?;
+            Ok(Result { content_list: first.content_list, images: first.images })
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct AnalyzePdfResponse {
     code: i32,
@@ -280,28 +312,29 @@ struct CustomSlice {
     positions: Vec<SlicePosition>,
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
-struct ContentItem {
+pub(crate) struct ContentItem {
     #[serde(default, rename = "type")]
-    typ: String,
+    pub(crate) typ: String,
     /// 解析服务给的是浮点坐标（PDF 点或归一化值），用整型接会让整份响应反序列化失败。
     #[serde(default)]
-    bbox: Vec<f32>,
+    pub(crate) bbox: Vec<f32>,
     #[serde(default)]
-    page_idx: i32,
+    pub(crate) page_idx: i32,
     #[serde(default)]
-    text: Option<String>,
+    pub(crate) text: Option<String>,
     #[serde(default)]
-    text_level: Option<i32>,
+    pub(crate) text_level: Option<i32>,
     #[serde(default)]
-    text_format: Option<String>, // latex
+    pub(crate) text_format: Option<String>, // latex
     #[serde(default)]
-    img_path: Option<String>,
+    pub(crate) img_path: Option<String>,
+    /// MinerU v2 官方 content_list.json 使用 img_caption 字段名
+    #[serde(default, alias = "img_caption")]
+    pub(crate) image_caption: Option<Vec<String>>,
     #[serde(default)]
-    image_caption: Option<Vec<String>>,
+    pub(crate) table_body: Option<String>,
     #[serde(default)]
-    table_body: Option<String>,
-    #[serde(default)]
-    table_caption: Option<Vec<String>>,
+    pub(crate) table_caption: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2040,6 +2073,9 @@ impl FileProcessor {
             // 没有数据，调用 MinerU API
             let mineru_result = self.call_mineru_api(file, is_image, timing.as_deref_mut()).await?;
             mineru_images = mineru_result.images.clone();
+            if mineru_result.content_list.trim().is_empty() {
+                anyhow::bail!("MinerU returned an empty content_list for file {}", file.id);
+            }
             content_list = timed_step_opt(timing.as_deref_mut(), "parse_mineru_content_list", async {
                 Ok(serde_json::from_str(&mineru_result.content_list)?)
             })
@@ -2193,18 +2229,29 @@ impl FileProcessor {
     async fn call_mineru_api(
         &self, file: &File, is_image: bool, mut timing: Option<&mut ParseTimingCtx>,
     ) -> anyhow::Result<Result> {
-        let max_pages = config::get().services.mineru_max_pages;
+        let services = &config::get().services;
+        let max_pages = services.mineru_max_pages;
+        // 官方精准 API 单任务最多 200 页：本地配置为 0（不限制）时按 200 分页，否则取两者较小值
+        let effective_max_pages = if services.mineru_official_enabled() {
+            if max_pages == 0 {
+                crate::mineru_official::OFFICIAL_MAX_PAGES
+            } else {
+                max_pages.min(crate::mineru_official::OFFICIAL_MAX_PAGES)
+            }
+        } else {
+            max_pages
+        };
 
-        if !is_image && max_pages > 0 {
+        if !is_image && effective_max_pages > 0 {
             // lopdf 解析整个 PDF 是同步阻塞操作（仅用于获取页数），放到阻塞线程池
             let path = file.path.clone();
             let page_count =
                 tokio::task::spawn_blocking(move || Document::load(&path).map(|doc| doc.get_pages().len())).await?;
             match page_count {
                 Ok(total_pages) => {
-                    if total_pages > max_pages {
+                    if total_pages > effective_max_pages {
                         return timed_step_opt(timing.as_deref_mut(), "mineru_api_in_ranges", async {
-                            self.call_mineru_api_in_ranges(file, total_pages, max_pages).await
+                            self.call_mineru_api_in_ranges(file, total_pages, effective_max_pages).await
                         })
                         .await;
                     }
@@ -2219,7 +2266,7 @@ impl FileProcessor {
         }
 
         timed_step_opt(timing, "mineru_api", async {
-            self.call_mineru_api_with_path(&file.path, &file.filename, is_image, None, None).await
+            self.call_mineru_api_with_path(&file.path, file.id, &file.filename, is_image, None, None).await
         })
         .await
     }
@@ -2241,8 +2288,23 @@ impl FileProcessor {
             let chunk_filename = format!("{}_part_{}.pdf", file.filename, part_index + 1);
 
             let chunk_result = self
-                .call_mineru_api_with_path(&file.path, &chunk_filename, false, Some(range_start), Some(range_end))
+                .call_mineru_api_with_path(
+                    &file.path,
+                    file.id,
+                    &chunk_filename,
+                    false,
+                    Some(range_start),
+                    Some(range_end),
+                )
                 .await?;
+            if chunk_result.content_list.trim().is_empty() {
+                anyhow::bail!(
+                    "MinerU returned an empty content_list for {} (pages {}-{})",
+                    file.filename,
+                    range_start,
+                    range_end
+                );
+            }
             let mut chunk_items: Vec<ContentItem> = serde_json::from_str(&chunk_result.content_list)?;
 
             let image_prefix = format!("part{}_", part_index + 1);
@@ -2285,9 +2347,26 @@ impl FileProcessor {
     }
 
     async fn call_mineru_api_with_path(
-        &self, file_path: &str, filename: &str, is_image: bool, start_page: Option<usize>, end_page: Option<usize>,
+        &self, file_path: &str, file_id: i64, filename: &str, is_image: bool, start_page: Option<usize>,
+        end_page: Option<usize>,
     ) -> anyhow::Result<Result> {
-        let mineru_url = Some(config::get().services.mineru_url.clone())
+        let services = &config::get().services;
+        if services.mineru_official_enabled() {
+            let settings = crate::mineru_official::OfficialSettings::from_services(services)?;
+            let page_range = match (start_page, end_page) {
+                (Some(start), Some(end)) => Some((start, end)),
+                _ => None,
+            };
+            let client = self.services_http_client()?;
+            let output = crate::mineru_official::parse_document(
+                &client,
+                &settings,
+                &crate::mineru_official::OfficialParseInput { file_path, file_id, filename, page_range },
+            )
+            .await?;
+            return Ok(Result { content_list: output.content_list_json, images: output.images });
+        }
+        let mineru_url = Some(services.mineru_url.clone())
             .filter(|url| !url.trim().is_empty())
             .ok_or_else(|| anyhow::anyhow!("file_parse.mineru_url is not configured"))?;
         let mineru_url = mineru_url.trim_end_matches('/');
@@ -2330,32 +2409,7 @@ impl FileProcessor {
                 return Err(anyhow::anyhow!("MinerU API failed: {}", error_text));
             }
 
-            let mineru_response: MinerUResponse = serde_json::from_slice(&body_bytes).map_err(|e| {
-                let body_text = String::from_utf8_lossy(&body_bytes);
-                anyhow::anyhow!("MinerU API response decode failed: {} - {}", e, body_text)
-            })?;
-            let mineru_result = match mineru_response.results {
-                MinerUResults::Map(results) => {
-                    results.into_values().next().ok_or_else(|| anyhow::anyhow!("MinerU API returned empty results"))?
-                }
-                MinerUResults::List(results) => {
-                    if let Some(item) = results.iter().find(|item| item.status == "error") {
-                        let mut error_msg = item.error.clone();
-                        if error_msg.is_empty() {
-                            error_msg = "MinerU API returned error result".to_string();
-                        }
-                        if !item.filename.is_empty() {
-                            error_msg = format!("{} (file: {})", error_msg, item.filename);
-                        }
-                        return Err(anyhow::anyhow!("MinerU API failed: {}", error_msg));
-                    }
-                    let first = results
-                        .into_iter()
-                        .next()
-                        .ok_or_else(|| anyhow::anyhow!("MinerU API returned empty results"))?;
-                    Result { content_list: first.content_list, images: first.images }
-                }
-            };
+            let mineru_result = mineru_result_from_body(&body_bytes)?;
             return Ok(mineru_result);
         }
 
@@ -4013,5 +4067,43 @@ mod tests {
         assert_eq!(FileProcessor::remove_image_id_prefix("images/f42_img.png", 42), "images/img.png");
         assert_eq!(FileProcessor::remove_image_id_prefix("img.png", 42), "img.png");
         assert_eq!(FileProcessor::remove_image_id_prefix("f7_img.png", 42), "f7_img.png");
+    }
+
+    #[test]
+    fn mineru_file_parse_failed_status_is_error_with_upstream_reason() {
+        // OpenDataLoader 兼容服务在解析失败时仍返回 HTTP 200 + status="failed"（MinerU 兼容语义），
+        // 这里必须识别为失败并透传上游 error，而不是把空 content_list 解析成 JSON 报 EOF。
+        let body = br#"{"results":[{"status":"failed","error":"Hybrid backend health check failed","filename":"scan.pdf","content_list":"","images":{}}]}"#;
+        let err = mineru_result_from_body(body).unwrap_err();
+        let message = format!("{err:#}");
+        assert!(message.contains("Hybrid backend health check failed"), "unexpected: {message}");
+        assert!(!message.contains("EOF"), "must not surface JSON EOF: {message}");
+    }
+
+    #[test]
+    fn mineru_file_parse_error_status_is_error() {
+        let body =
+            br#"{"results":[{"status":"error","error":"boom","filename":"a.pdf","content_list":"","images":{}}]}"#;
+        let err = mineru_result_from_body(body).unwrap_err();
+        assert!(format!("{err:#}").contains("boom"));
+    }
+
+    #[test]
+    fn mineru_file_parse_success_status_returns_result() {
+        let body = br#"{"results":[{"status":"success","filename":"a.pdf","content_list":"[]","images":{}}]}"#;
+        let result = mineru_result_from_body(body).unwrap();
+        assert_eq!(result.content_list, "[]");
+    }
+
+    #[test]
+    fn mineru_file_parse_map_form_and_empty_results() {
+        let body = br#"{"results":{"a.pdf":{"content_list":"[]","images":{}}}}"#;
+        assert_eq!(mineru_result_from_body(body).unwrap().content_list, "[]");
+
+        let empty = br#"{"results":[]}"#;
+        assert!(mineru_result_from_body(empty).unwrap_err().to_string().contains("empty results"));
+
+        let empty_map = br#"{"results":{}}"#;
+        assert!(mineru_result_from_body(empty_map).unwrap_err().to_string().contains("empty results"));
     }
 }

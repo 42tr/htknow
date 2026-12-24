@@ -100,8 +100,16 @@ docker run -d --name mineru-api --restart unless-stopped --ipc host -p 10001:100
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `HTKNOW_MINERU_URL` | `http://192.168.0.46:10001/file_parse` | MinerU PDF 解析 |
+| `HTKNOW_MINERU_MODE` | `local` | MinerU 解析模式：`local` 走本地兼容服务（`/file_parse` 或 `/analyze` 线协议）；`official` 走 MinerU 官方精准解析 API |
+| `HTKNOW_MINERU_TOKEN` | 空 | MinerU 官方 API Token（`HTKNOW_MINERU_MODE=official` 时必填），以 `Authorization: Bearer <token>` 发送，不写入日志 |
+| `HTKNOW_MINERU_OFFICIAL_BASE_URL` | `https://mineru.net` | MinerU 官方 API 基础地址 |
+| `HTKNOW_MINERU_OFFICIAL_MODEL` | `pipeline` | 官方模型版本：`pipeline` / `vlm` / `MinerU-HTML` |
+| `HTKNOW_MINERU_OFFICIAL_SUBMIT` | `upload` | 官方任务提交方式：`upload` 本地文件签名上传；`url` 按 `HTKNOW_MINERU_OFFICIAL_URL_TEMPLATE` 拼出的地址提交 |
+| `HTKNOW_MINERU_OFFICIAL_URL_TEMPLATE` | 空 | URL 提交方式的文件地址模板，支持 `{file_id}`、`{stored_name}`（存储文件名）、`{filename}`（原始文件名）占位符，值均做 URL 编码 |
+| `HTKNOW_MINERU_POLL_INTERVAL_SECS` | `5` | 官方任务状态轮询间隔（秒） |
+| `HTKNOW_MINERU_POLL_TIMEOUT_SECS` | `600` | 官方任务轮询总超时（秒） |
 | `HTKNOW_REQUEST_TIMEOUT_SECS` | `600` | 外部接口请求超时（秒），适用于文件解析相关接口 |
-| `HTKNOW_MINERU_MAX_PAGES` | `50` | MinerU 单次解析 PDF 最大页数（0 表示不限制） |
+| `HTKNOW_MINERU_MAX_PAGES` | `50` | MinerU 单次解析 PDF 最大页数（0 表示不限制）。官方模式下单任务仍受官方 200 页上限约束，超出自动分页 |
 | `HTKNOW_OFFICE_CONVERT_URL` | `http://192.168.0.46:8003/convert` | Office 文档转 PDF 服务，使用 multipart `file` 字段并自动追加 `target_format=pdf` |
 | `HTKNOW_CUSTOM_PARSE_URL` | 空 | 自定义解析服务地址（配置后仅 Word/PPT/PDF 解析走该服务，需返回已切片数据） |
 | `HTKNOW_CUSTOM_PARSE_REUSE_URL` | 空 | 自定义解析复用服务地址（仅输入 pdf_contents，不包含图片） |
@@ -118,6 +126,40 @@ docker run -d --name mineru-api --restart unless-stopped --ipc host -p 10001:100
 | `HTKNOW_IMAGE_OCR_URL` | 空 | OCR 图片文本接口 |
 | `HTKNOW_IMAGE_PARSE_TIMEOUT_SECS` | `120` | 图片文本化及 OCR 请求超时（秒） |
 | `HTKNOW_IMAGE_PARSE_CONCURRENCY` | `5` | 图片文本化并发数 |
+
+#### MinerU 官方精准解析模式
+
+默认 `HTKNOW_MINERU_MODE=local` 保持现有行为：按 `HTKNOW_MINERU_URL` 结尾区分 `/file_parse`（multipart，OpenDataLoader / 自托管 MinerU）与 `/analyze`（图片从 `{origin}/output/` 下载）两种线协议。
+
+设置 `HTKNOW_MINERU_MODE=official` 后，解析改走 [MinerU 官方精准解析 API](https://mineru.net/apiManage/docs)（异步任务 + ZIP 结果）：
+
+```bash
+HTKNOW_MINERU_MODE=official
+HTKNOW_MINERU_TOKEN=<在 mineru.net API 管理页面创建的 token>
+# 可选：官方模型版本、轮询参数
+HTKNOW_MINERU_OFFICIAL_MODEL=pipeline        # pipeline / vlm / MinerU-HTML
+HTKNOW_MINERU_POLL_INTERVAL_SECS=5
+HTKNOW_MINERU_POLL_TIMEOUT_SECS=600
+```
+
+官方模式的文件提交有两种方式：
+
+- **签名上传（默认，`HTKNOW_MINERU_OFFICIAL_SUBMIT=upload`）**：本地文件经 `/api/v4/file-urls/batch` 申请签名上传地址，PUT 上传后系统自动入队，无需文件具备公网 URL。
+- **维护方 URL 提交（`HTKNOW_MINERU_OFFICIAL_SUBMIT=url`）**：适用于部署方已把上传文件目录暴露为公网可访问地址的场景，按模板拼接文件 URL 后经 `/api/v4/extract/task` 提交：
+
+```bash
+HTKNOW_MINERU_OFFICIAL_SUBMIT=url
+HTKNOW_MINERU_OFFICIAL_URL_TEMPLATE=https://files.example.com/htknow/{stored_name}/{filename}
+```
+
+结果处理与安全边界：
+
+- 任务完成后自动下载 `full_zip_url` 并在内存中解析，`*_content_list.json` 映射为内部 `ContentItem` 结构（MinerU v2 的 `img_caption` 字段已兼容；行间公式映射为正文文本），图片统一以 basename 存储并把 `img_path` 回填为 `images/{basename}`。
+- ZIP 只按条目在内存中读取：拒绝路径穿越/绝对路径/盘符/反斜杠条目，限制单条目 128MiB、总解压 2GiB、ZIP 下载 1GiB、条目数 5000，防止解压炸弹。
+- 单文件 ≤200MB；`HTKNOW_MINERU_MAX_PAGES` 与官方 200 页上限取较小值分页提交。官方要求 URL 可公网访问且境外 URL 可能超时，github/aws 等地址请改用签名上传。
+- Token 只进入 `Authorization` 请求头：不写入日志、错误消息与数据库；签名上传地址与 `full_zip_url` 带临时凭据，同样不落日志。
+- 轮询仅在传输层错误时重试（连续 3 次后失败）；任务失败、HTTP 非 2xx、业务错误码、畸形响应、缺少结果文件都会返回可读的真实原因。失败的文件可在界面手动重新触发解析。
+- 每个账号每天有官方解析额度限制（文档标注 1000 页高优额度），超出后官方会降低优先级。
 
 ### AI 模型
 | 环境变量 | 默认值 | 说明 |

@@ -69,11 +69,32 @@ pub struct ServerConfig {
     pub build_knowledge_graph: bool,
 }
 
+/// MinerU 解析模式：本地兼容服务（默认，现有行为）
+pub const MINERU_MODE_LOCAL: &str = "local";
+/// MinerU 解析模式：MinerU 官方精准解析 API（异步任务 + ZIP 结果）
+pub const MINERU_MODE_OFFICIAL: &str = "official";
+
 /// 外部服务配置
 #[derive(Debug, Clone)]
 pub struct ServicesConfig {
     /// MinerU PDF 解析服务地址
     pub mineru_url: String,
+    /// MinerU 解析模式：local（默认）或 official（官方精准解析 API）
+    pub mineru_mode: String,
+    /// MinerU 官方 API Token（仅 official 模式必填，以 `Authorization: Bearer <token>` 发送）
+    pub mineru_token: Option<String>,
+    /// MinerU 官方 API 基础地址
+    pub mineru_official_base_url: String,
+    /// MinerU 官方模型版本：pipeline / vlm / MinerU-HTML
+    pub mineru_official_model: String,
+    /// MinerU 官方任务提交方式：upload（本地文件签名上传）或 url（按 URL 模板提交）
+    pub mineru_official_submit: String,
+    /// URL 提交方式下的文件地址模板，支持 `{file_id}`、`{stored_name}`、`{filename}` 占位符
+    pub mineru_official_url_template: Option<String>,
+    /// MinerU 官方任务状态轮询间隔（秒）
+    pub mineru_poll_interval_secs: u64,
+    /// MinerU 官方任务轮询总超时（秒）
+    pub mineru_poll_timeout_secs: u64,
     /// 外部接口请求超时（秒）
     pub request_timeout_secs: u64,
     /// MinerU 单次解析 PDF 最大页数（0 表示不限制）
@@ -257,7 +278,7 @@ impl ServerConfig {
 }
 
 impl ServicesConfig {
-    fn from_env() -> Self {
+    pub(crate) fn from_env() -> Self {
         let image_parse_url = env_optional("HTKNOW_IMAGE_PARSE_URL");
         let image_ocr_url = env_optional("HTKNOW_IMAGE_OCR_URL");
         let default_image_mode = if image_parse_url.is_some() {
@@ -269,6 +290,16 @@ impl ServicesConfig {
         };
         Self {
             mineru_url: env_or("HTKNOW_MINERU_URL", "http://192.168.0.46:10001/file_parse"),
+            mineru_mode: parse_mineru_mode(),
+            mineru_token: env_optional("HTKNOW_MINERU_TOKEN"),
+            mineru_official_base_url: env_or("HTKNOW_MINERU_OFFICIAL_BASE_URL", "https://mineru.net")
+                .trim_end_matches('/')
+                .to_string(),
+            mineru_official_model: env_or("HTKNOW_MINERU_OFFICIAL_MODEL", "pipeline"),
+            mineru_official_submit: parse_mineru_submit(),
+            mineru_official_url_template: env_optional("HTKNOW_MINERU_OFFICIAL_URL_TEMPLATE"),
+            mineru_poll_interval_secs: env_or_parse("HTKNOW_MINERU_POLL_INTERVAL_SECS", 5).max(1),
+            mineru_poll_timeout_secs: env_or_parse("HTKNOW_MINERU_POLL_TIMEOUT_SECS", 600).max(1),
             request_timeout_secs: env_or_parse("HTKNOW_REQUEST_TIMEOUT_SECS", 600),
             mineru_max_pages: env_or_parse("HTKNOW_MINERU_MAX_PAGES", 50),
             office_convert_url: env_or("HTKNOW_OFFICE_CONVERT_URL", "http://192.168.0.46:8003/convert"),
@@ -291,6 +322,11 @@ impl ServicesConfig {
             image_parse_timeout_secs: env_or_parse("HTKNOW_IMAGE_PARSE_TIMEOUT_SECS", 120),
             image_parse_concurrency: env_or_parse("HTKNOW_IMAGE_PARSE_CONCURRENCY", 5),
         }
+    }
+
+    /// 是否使用 MinerU 官方精准解析 API
+    pub fn mineru_official_enabled(&self) -> bool {
+        self.mineru_mode == MINERU_MODE_OFFICIAL
     }
 }
 
@@ -537,6 +573,35 @@ fn env_or_parse<T: std::str::FromStr>(key: &str, default: T) -> T {
     }
 }
 
+/// 解析 MinerU 解析模式，未知值回退到 local（保持现有本地行为）
+fn parse_mineru_mode() -> String {
+    let mode = env_or("HTKNOW_MINERU_MODE", MINERU_MODE_LOCAL);
+    match mode.trim().to_ascii_lowercase().as_str() {
+        MINERU_MODE_LOCAL => MINERU_MODE_LOCAL.to_string(),
+        MINERU_MODE_OFFICIAL => MINERU_MODE_OFFICIAL.to_string(),
+        _ => {
+            log::warn!("Ignoring invalid HTKNOW_MINERU_MODE value; using built-in default `{MINERU_MODE_LOCAL}`");
+            MINERU_MODE_LOCAL.to_string()
+        }
+    }
+}
+
+/// 解析 MinerU 官方任务提交方式，未知值回退到 upload（本地文件签名上传）
+fn parse_mineru_submit() -> String {
+    const SUBMIT_UPLOAD: &str = "upload";
+    const SUBMIT_URL: &str = "url";
+    match env_or("HTKNOW_MINERU_OFFICIAL_SUBMIT", SUBMIT_UPLOAD).trim().to_ascii_lowercase().as_str() {
+        SUBMIT_UPLOAD => SUBMIT_UPLOAD.to_string(),
+        SUBMIT_URL => SUBMIT_URL.to_string(),
+        _ => {
+            log::warn!(
+                "Ignoring invalid HTKNOW_MINERU_OFFICIAL_SUBMIT value; using built-in default `{SUBMIT_UPLOAD}`"
+            );
+            SUBMIT_UPLOAD.to_string()
+        }
+    }
+}
+
 // ============================================================================
 // etcd 支持（可选功能）
 // ============================================================================
@@ -737,5 +802,81 @@ mod tests {
             std::env::remove_var("HTKNOW_IMAGE_EMBEDDING_KEY");
             std::env::remove_var("HTKNOW_RERANK_KEY");
         }
+    }
+
+    #[test]
+    fn test_mineru_official_defaults_keep_local_mode() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        for key in [
+            "HTKNOW_MINERU_MODE",
+            "HTKNOW_MINERU_TOKEN",
+            "HTKNOW_MINERU_OFFICIAL_BASE_URL",
+            "HTKNOW_MINERU_OFFICIAL_MODEL",
+            "HTKNOW_MINERU_OFFICIAL_SUBMIT",
+            "HTKNOW_MINERU_OFFICIAL_URL_TEMPLATE",
+            "HTKNOW_MINERU_POLL_INTERVAL_SECS",
+            "HTKNOW_MINERU_POLL_TIMEOUT_SECS",
+        ] {
+            unsafe { std::env::remove_var(key) };
+        }
+        let services = ServicesConfig::from_env();
+        assert_eq!(services.mineru_mode, MINERU_MODE_LOCAL);
+        assert!(!services.mineru_official_enabled());
+        assert_eq!(services.mineru_token, None);
+        assert_eq!(services.mineru_official_base_url, "https://mineru.net");
+        assert_eq!(services.mineru_official_model, "pipeline");
+        assert_eq!(services.mineru_official_submit, "upload");
+        assert_eq!(services.mineru_official_url_template, None);
+        assert_eq!(services.mineru_poll_interval_secs, 5);
+        assert_eq!(services.mineru_poll_timeout_secs, 600);
+    }
+
+    #[test]
+    fn test_mineru_official_env_override() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        unsafe {
+            std::env::set_var("HTKNOW_MINERU_MODE", " OFFICIAL ");
+            std::env::set_var("HTKNOW_MINERU_TOKEN", "  test-token  ");
+            std::env::set_var("HTKNOW_MINERU_OFFICIAL_BASE_URL", "https://mineru.example.com/");
+            std::env::set_var("HTKNOW_MINERU_OFFICIAL_MODEL", "vlm");
+            std::env::set_var("HTKNOW_MINERU_OFFICIAL_SUBMIT", "url");
+            std::env::set_var("HTKNOW_MINERU_OFFICIAL_URL_TEMPLATE", "https://files.example.com/{file_id}/{filename}");
+            std::env::set_var("HTKNOW_MINERU_POLL_INTERVAL_SECS", "2");
+            std::env::set_var("HTKNOW_MINERU_POLL_TIMEOUT_SECS", "60");
+        }
+        let services = ServicesConfig::from_env();
+        assert!(services.mineru_official_enabled());
+        assert_eq!(services.mineru_token.as_deref(), Some("test-token"));
+        assert_eq!(services.mineru_official_base_url, "https://mineru.example.com");
+        assert_eq!(services.mineru_official_model, "vlm");
+        assert_eq!(services.mineru_official_submit, "url");
+        assert_eq!(
+            services.mineru_official_url_template.as_deref(),
+            Some("https://files.example.com/{file_id}/{filename}")
+        );
+        assert_eq!(services.mineru_poll_interval_secs, 2);
+        assert_eq!(services.mineru_poll_timeout_secs, 60);
+        for key in [
+            "HTKNOW_MINERU_MODE",
+            "HTKNOW_MINERU_TOKEN",
+            "HTKNOW_MINERU_OFFICIAL_BASE_URL",
+            "HTKNOW_MINERU_OFFICIAL_MODEL",
+            "HTKNOW_MINERU_OFFICIAL_SUBMIT",
+            "HTKNOW_MINERU_OFFICIAL_URL_TEMPLATE",
+            "HTKNOW_MINERU_POLL_INTERVAL_SECS",
+            "HTKNOW_MINERU_POLL_TIMEOUT_SECS",
+        ] {
+            unsafe { std::env::remove_var(key) };
+        }
+    }
+
+    #[test]
+    fn test_mineru_mode_invalid_falls_back_to_local() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        unsafe { std::env::set_var("HTKNOW_MINERU_MODE", "agent") };
+        let services = ServicesConfig::from_env();
+        assert_eq!(services.mineru_mode, MINERU_MODE_LOCAL);
+        assert!(!services.mineru_official_enabled());
+        unsafe { std::env::remove_var("HTKNOW_MINERU_MODE") };
     }
 }
