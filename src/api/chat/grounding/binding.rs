@@ -96,7 +96,7 @@ pub(super) async fn reselect(
         {"role":"user","content":json!({"claim":claim,"evidence_scope":context.evidence_scope(),
             "validation_error":reason,"sources":visible_sources(sources),"current_calculations":calculations}).to_string()}
     ]);
-    let selection: Selection = serde_json::from_str(&complete_with_schema(messages, Some(schema)).await?)?;
+    let selection: Selection = serde_json::from_str(model_json(&complete_with_schema(messages, Some(schema)).await?))?;
     resolve_selection(selection, prior, sources)
 }
 
@@ -135,7 +135,7 @@ pub(super) fn candidate_proof(claim: &Claim, prior: &[Claim], sources: &[ChatSou
         inherit_evidence(&mut evidence, &previous.evidence);
     }
     validate_selection(&evidence, sources).ok()?;
-    (serde_json::to_value(&evidence).ok()? != serde_json::to_value(&claim.evidence).ok()?).then_some(evidence)
+    (evidence != claim.evidence).then_some(evidence)
 }
 
 #[cfg(test)]

@@ -20,6 +20,14 @@ pub(super) struct QuestionContext {
     pub reasoning_rules: &'static str,
 }
 
+pub(super) fn starts_hypothesis(text: &str) -> bool {
+    let text = text.trim_start();
+    let english = text.to_ascii_lowercase();
+    (text.starts_with('若') && !text.starts_with("若干"))
+        || ["如果", "假设", "假如", "倘若"].iter().any(|prefix| text.starts_with(prefix))
+        || ["if ", "assuming ", "what if ", "suppose "].iter().any(|prefix| english.starts_with(prefix))
+}
+
 impl QuestionContext {
     /// Support is a property of one assertion and its evidence. Project only
     /// interpretation constraints; the list of requested tasks belongs to the
@@ -35,7 +43,9 @@ impl QuestionContext {
             dates = self.user_history.iter().rev().map(|q| dates_in(q)).find(|d| !d.is_empty()).unwrap_or_default();
         }
         let hypothetical = |text: &str| {
-            ["假设", "如果", "假如", "assuming", "what if", "suppose"].iter().any(|w| text.to_lowercase().contains(w))
+            let lower = text.to_ascii_lowercase();
+            starts_hypothesis(text)
+                || ["假设", "如果", "假如", "倘若", "assuming", "what if", "suppose"].iter().any(|w| lower.contains(w))
         };
         let reset =
             |text: &str| ["回到", "文档事实", "实际记录", "取消假设", "不再假设"].iter().any(|w| text.contains(w));
@@ -130,8 +140,9 @@ impl QuestionContext {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use serde_json::json;
+
+    use super::*;
     #[test]
     fn keeps_subject_across_pronouns_but_prefers_a_new_explicit_subject() {
         let mut request: ChatRequest =
@@ -172,6 +183,10 @@ mod tests {
         let scope = QuestionContext::new(&request).evidence_scope();
         assert_eq!(scope["user_assumptions"], json!(["如果副本改成6个", "其他指标不变"]));
         assert!(!scope.to_string().contains("全部门槛"));
+        let request: ChatRequest =
+            serde_json::from_value(json!({"question":"若副本数为3，是否满足上线要求？"})).unwrap();
+        assert_eq!(QuestionContext::new(&request).evidence_scope()["user_assumptions"], json!(["若副本数为3"]));
+        assert!(!starts_hypothesis("若干条件分别是什么？"));
     }
 
     #[test]

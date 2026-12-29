@@ -12,6 +12,14 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+const EXTRA_BACKGROUND: usize = 33;
+const MISSING_AFTER_FILTER: usize = 34;
+const FENCED_RESPONSES: usize = 35;
+const UNSPECIFIED_OMISSION: usize = 36;
+const RESELECT_AFTER_UNION: usize = 37;
+const CONFLICTING_CHECKS: usize = 38;
+const PERSISTENT_CONFLICT: usize = 39;
+
 fn parse_events(body: &str) -> Vec<(String, Value)> {
     body.split("\n\n")
         .filter_map(|block| {
@@ -64,7 +72,8 @@ async fn chat_stream_uses_scoped_evidence_and_reports_upstream_failures() {
             let correction_count = mock_correction_count.clone();
             // chat 是 agent 架构：模型必须先回 OpenAI 风格的 tool_calls，knowledge_search
             // 才会执行并发出 sources 事件；看到工具结果（role = tool）后再回正文。
-            let wants_tool = (mode == 0 || (4..=32).contains(&mode))
+            let use_tools = mode == 0 || mode >= 4;
+            let wants_tool = use_tools
                 && ([21,22].contains(&mode) || !body["messages"].as_array().is_some_and(|messages| messages.iter().any(|m| m["role"] == "tool")));
             async move {
                 // Non-streaming calls are either the independent verifier or the single correction.
@@ -82,12 +91,16 @@ async fn chat_stream_uses_scoped_evidence_and_reports_upstream_failures() {
                 if [28,29].contains(&mode) {
                     grounded["claims"][0]["text"] = json!(if mode == 28 {"FPP是桨距固定的螺旋桨类型。"} else {"虚构的桨叶采用金属X。"});
                 }
-                if [31,32].contains(&mode) && visible.len() > 1 {
+                if [31,32,RESELECT_AFTER_UNION].contains(&mode) && visible.len() > 1 {
                     grounded["claims"] = json!([
                         {"text":"CPP的桨距可调整。","evidence":[{"source_id":visible[1]["id"],"passage_ids":[1]}]},
                         {"text":if mode == 31 {"FPP是桨距固定的螺旋桨类型。"} else {"FPP的桨距固定。"},
                             "evidence":[{"source_id":visible[0]["id"],"passage_ids":[1]}]}
                     ]);
+                }
+                if [EXTRA_BACKGROUND, MISSING_AFTER_FILTER].contains(&mode) && !visible.is_empty() {
+                    let extra = json!({"text":"资料仅包含螺旋桨类型。", "evidence":grounded["claims"][0]["evidence"]});
+                    grounded["claims"].as_array_mut().unwrap().insert(0, extra);
                 }
                 if [18,19].contains(&mode) && !grounded["claims"].as_array().unwrap().is_empty() { grounded["claims"][0]["text"] = json!("FPP的桨距固定，CPP的桨距可调整。"); }
                 if mode == 20 && !grounded["claims"].as_array().unwrap().is_empty() {
@@ -103,6 +116,8 @@ async fn chat_stream_uses_scoped_evidence_and_reports_upstream_failures() {
                     if message_text(&body["messages"][0]["content"]).starts_with("你是原文证据选择器") {
                         let evidence = if [28,29].contains(&mode) {
                             json!(visible.iter().take(2).map(|s| json!({"source_id":s["id"],"passage_ids":[1]})).collect::<Vec<_>>())
+                        } else if mode == RESELECT_AFTER_UNION {
+                            json!([{"source_id":2,"passage_ids":[1]}])
                         } else { input["claim"]["evidence"].clone() };
                         return Json(json!({"choices":[{"message":{"role":"assistant","content":json!({"evidence":evidence}).to_string()},"finish_reason":"stop"}]})).into_response();
                     }
@@ -120,6 +135,8 @@ async fn chat_stream_uses_scoped_evidence_and_reports_upstream_failures() {
                     }
                     let verifying = message_text(&body["messages"][0]["content"]).contains("证据核验器");
                     let covering = message_text(&body["messages"][0]["content"]).starts_with("你是知识库答案完整性核验器");
+                    let inconsistent = mode == PERSISTENT_CONFLICT
+                        || (mode == CONFLICTING_CHECKS && body["messages"].as_array().unwrap().len() == 2);
                     if ((verifying && mode == 23) || (covering && mode == 24)) && shape_omissions.fetch_or(1 << mode, Ordering::SeqCst) & (1 << mode) == 0 {
                         return Json(json!({"choices":[{"message":{"role":"assistant","content":"{\"claims\":["},"finish_reason":"length"}]})).into_response();
                     }
@@ -127,12 +144,16 @@ async fn chat_stream_uses_scoped_evidence_and_reports_upstream_failures() {
                         if mode == 16 && body["response_format"]["type"] == "json_schema" {
                             return Response::builder().status(400).body(Body::from("response_format json_schema is not supported")).unwrap();
                         }
+                        let count = input["answer"]["claims"].as_array().unwrap().len();
+                        let omitted = (mode == 7 && count != 2) || (mode == MISSING_AFTER_FILTER && count == 1);
+                        let ambiguous = mode == UNSPECIFIED_OMISSION && body["messages"].as_array().unwrap().len() == 2;
                         let coverage = json!({"claim_relevance":input["answer"]["claims"].as_array().unwrap().iter().enumerate().map(|(index,c)|
-                            json!({"index":index,"relevant":!c["text"].as_str().unwrap().contains("资料仅包含"),"reason":"question relevance"})).collect::<Vec<_>>(),
+                            json!({"index":index,"relevant":!inconsistent && !c["text"].as_str().unwrap().contains("资料仅包含"),"reason":"question relevance"})).collect::<Vec<_>>(),
                             "insufficient_justified":true,
-                            "question_complete":mode != 7 || input["answer"]["claims"].as_array().unwrap().len() == 2,
-                            "missing_aspects":if mode == 7 { json!(["FPP与CPP各自的桨距行为"]) } else { json!([]) }});
-                        return Json(json!({"choices":[{"message":{"role":"assistant","content":coverage.to_string()},"finish_reason":"stop"}]})).into_response();
+                            "question_complete":!omitted && !ambiguous,
+                            "missing_aspects":if omitted { json!(["FPP与CPP各自的桨距行为"]) } else { json!([]) }});
+                        let text = if mode == FENCED_RESPONSES { format!("```JSON\n{coverage}\n```") } else { coverage.to_string() };
+                        return Json(json!({"choices":[{"message":{"role":"assistant","content":text},"finish_reason":"stop"}]})).into_response();
                     }
                     if verifying && mode == 14 {
                         return Response::builder().status(503).body(Body::from("private verifier failure")).unwrap();
@@ -147,12 +168,13 @@ async fn chat_stream_uses_scoped_evidence_and_reports_upstream_failures() {
                         json!({"claims":input["answer"]["claims"].as_array().unwrap().iter().enumerate().map(|(index,c)| {
                             let is_fpp = c["text"].as_str().unwrap().starts_with("FPP");
                             let incomplete_proof = (mode == 31 && is_fpp && c["evidence"].as_array().unwrap().len() == 1)
+                                || (mode == RESELECT_AFTER_UNION && is_fpp && (c["evidence"].as_array().unwrap().len() != 1 || c["evidence"][0]["source_id"] != 2))
                                 || (mode == 32 && is_fpp && !c["evidence"].as_array().unwrap().iter().any(|e| e["source_id"] == 2));
                             let supported = !c["text"].as_str().unwrap().contains("虚构") && !incomplete_proof && !([25,28].contains(&mode) && c["evidence"].as_array().unwrap().len() == 1);
                             json!({"index":index,"supported":supported,"atomic":![17,18,19,26].contains(&mode),
                                 "answers_question":!c["text"].as_str().unwrap().contains("资料仅包含"),
                                 "evidence":c["evidence"].as_array().unwrap().iter().enumerate().map(|(i,e)|
-                                    json!({"source_id":e["source_id"],"contributes":(![9,25].contains(&mode) || i == 0) && (mode != 32 || !is_fpp || e["source_id"] == 2),
+                                    json!({"source_id":e["source_id"],"contributes":!inconsistent && (![9,25].contains(&mode) || i == 0) && (mode != 32 || !is_fpp || e["source_id"] == 2),
                                         "reason":if mode == 9 && i > 0 {"主题相关但不支持这条事实"} else {"supports the requested fact"}})
                                 ).collect::<Vec<_>>(),
                                 "reason":if supported {"supported"} else {"引用有原句，但不支持金属X"}})
@@ -180,7 +202,8 @@ async fn chat_stream_uses_scoped_evidence_and_reports_upstream_failures() {
                             else { content["claims"][0]["evidence"] = json!([]); }
                         }
                     }
-                    return Json(json!({"choices":[{"message":{"role":"assistant","content":content.to_string()},"finish_reason":"stop"}]})).into_response();
+                    let text = if mode == FENCED_RESPONSES { format!("```json\n{content}\n```") } else { content.to_string() };
+                    return Json(json!({"choices":[{"message":{"role":"assistant","content":text},"finish_reason":"stop"}]})).into_response();
                 }
                 if wants_tool {
                     let payload = json!({
@@ -240,9 +263,10 @@ async fn chat_stream_uses_scoped_evidence_and_reports_upstream_failures() {
                     else { grounded["claims"].as_array_mut().unwrap().push(explanation); }
                     grounded["insufficient"] = json!(true);
                 }
-                let payload = json!({"choices":[{"delta":{"content":grounded.to_string()}}]});
+                let draft = if mode == FENCED_RESPONSES { format!("\u{feff}```JSON\r\n{grounded}\r\n```") } else { grounded.to_string() };
+                let payload = json!({"choices":[{"delta":{"content":draft}}]});
                 let mut data = format!(": comment\r\ndata: {payload}\r\n\r\n").into_bytes();
-                if mode == 0 || (4..=32).contains(&mode) { data.extend_from_slice(b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"); }
+                if use_tools { data.extend_from_slice(b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"); }
                 // 任意字节边界分片，包括中文 UTF-8 和 SSE CRLF。
                 let mut chunks: Vec<Result<bytes::Bytes, std::io::Error>> =
                     data.chunks(7).map(|v| Ok(bytes::Bytes::copy_from_slice(v))).collect();
@@ -334,6 +358,7 @@ async fn chat_stream_uses_scoped_evidence_and_reports_upstream_failures() {
     let sources = &events.iter().find(|(event, _)| event == "sources").unwrap().1["sources"];
     assert!(sources.as_array().unwrap().iter().any(|s| s["result"]["file_id"] == file && s["result"]["id"] == slice));
     assert!(sources.as_array().unwrap().iter().any(|s| s["result"]["wiki"].is_object()));
+    assert!(sources.as_array().unwrap().iter().all(|s| (s["result"]["score"].as_f64().unwrap() - 0.9).abs() < 1e-5));
     assert!(!text.contains("TOP_SECRET_EVIDENCE"));
     assert_eq!(events.last().unwrap().0, "done");
     let answer: String = events
@@ -373,6 +398,14 @@ async fn chat_stream_uses_scoped_evidence_and_reports_upstream_failures() {
             serde_json::from_str(&message_text(&coverage["messages"].as_array().unwrap().last().unwrap()["content"]))
                 .unwrap();
         assert!(input["sources"].as_array().unwrap().len() >= 2);
+        assert_eq!(input["answer"]["claims"][0], json!({"index":0,"text":"螺旋桨有两类。"}));
+        assert!(
+            input["sources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| { s.get("passages").is_none() && s.get("score").is_none() && s["content"].is_string() })
+        );
     }
     let before = received.lock().unwrap().len();
     for (user, scope) in [(&owner, empty_kb), (&stranger, kb)] {
@@ -389,6 +422,11 @@ async fn chat_stream_uses_scoped_evidence_and_reports_upstream_failures() {
         let text = String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
         assert!(!text.contains("FPP"));
         assert!(!text.contains("TOP_SECRET_EVIDENCE"));
+        assert!(
+            parse_events(&text)
+                .iter()
+                .any(|(event, payload)| event == "done" && payload["finish_reason"] == "no_sources")
+        );
         // agent 架构下工具仍会执行，但无可见来源时 sources 必须为空，不得回灌其他库的证据。
         for (event, payload) in parse_events(&text) {
             if event == "sources" {
@@ -397,6 +435,10 @@ async fn chat_stream_uses_scoped_evidence_and_reports_upstream_failures() {
         }
     }
     assert!(received.lock().unwrap().len() > before, "每次对话都应调用上游 LLM");
+    assert!(
+        received.lock().unwrap()[before..].iter().all(|r| r["stream"] == true),
+        "an empty, justified refusal with no visible evidence requires no additional verification"
+    );
     // Invalid drafts must never become visible, including a real quote attached to a false claim.
     for current_mode in [4, 5, 6] {
         mode.store(current_mode, Ordering::SeqCst);
@@ -697,6 +739,63 @@ async fn chat_stream_uses_scoped_evidence_and_reports_upstream_failures() {
                         .any(|(e, v)| e == "delta" && v["text"].as_str().unwrap().contains("FPP的桨距固定。[2]"))
                 );
             }
+        }
+    }
+    // A local repair has to pass the normal checks again, including coverage.
+    // Correctly cited content must survive a spurious background sentence.
+    for current_mode in [
+        EXTRA_BACKGROUND,
+        MISSING_AFTER_FILTER,
+        FENCED_RESPONSES,
+        UNSPECIFIED_OMISSION,
+        RESELECT_AFTER_UNION,
+        CONFLICTING_CHECKS,
+        PERSISTENT_CONFLICT,
+    ] {
+        mode.store(current_mode, Ordering::SeqCst);
+        let before = received.lock().unwrap().len();
+        let response = app
+            .clone()
+            .oneshot(authed_json_request("POST", "/api/v1/knowledge/chat", &owner, request.clone()))
+            .await
+            .unwrap();
+        let text = String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+        let events = parse_events(&text);
+        let ok = ![MISSING_AFTER_FILTER, PERSISTENT_CONFLICT].contains(&current_mode);
+        assert_eq!(events.last().unwrap().0, if ok { "done" } else { "error" }, "mode={current_mode}: {text}");
+        let deltas = events.iter().filter(|(e, _)| e == "delta").collect::<Vec<_>>();
+        assert_eq!(deltas.len(), usize::from(ok), "{text}");
+        assert!(!text.contains("资料仅包含") && !text.contains("TOP_SECRET_EVIDENCE"));
+        let requests = received.lock().unwrap();
+        let count = |prefix: &str| {
+            requests[before..]
+                .iter()
+                .filter(|r| r["stream"] == false && message_text(&r["messages"][0]["content"]).starts_with(prefix))
+                .count()
+        };
+        if ok {
+            assert_eq!(count("你是知识库问答助手"), 0, "unnecessary answer rewrite in mode {current_mode}");
+            if current_mode == RESELECT_AFTER_UNION {
+                assert!(deltas[0].1["text"].as_str().unwrap().ends_with("FPP的桨距固定。[2]"));
+                assert_eq!(count("你是原文证据选择器"), 1);
+            } else {
+                assert_eq!(deltas[0].1["text"], "螺旋桨有两类。[1]");
+            }
+        }
+        let coverage_count = count("你是知识库答案完整性核验器");
+        match current_mode {
+            EXTRA_BACKGROUND | UNSPECIFIED_OMISSION => assert_eq!(coverage_count, 2),
+            MISSING_AFTER_FILTER => assert!(coverage_count >= 2),
+            CONFLICTING_CHECKS | PERSISTENT_CONFLICT => {
+                let drafts = if current_mode == PERSISTENT_CONFLICT { 3 } else { 1 };
+                assert_eq!(coverage_count, 2 * drafts);
+                assert_eq!(count("你是知识库答案的证据核验器"), 2 * drafts);
+            }
+            FENCED_RESPONSES => {
+                assert_eq!(coverage_count, 1);
+                assert_eq!(count("你是知识库答案的证据核验器"), 1);
+            }
+            _ => {}
         }
     }
     // Explicit Wiki scope applies to tool calls, generation, correction and

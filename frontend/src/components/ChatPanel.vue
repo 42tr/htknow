@@ -5,6 +5,7 @@ import DOMPurify from 'dompurify'
 import { api } from '../api'
 import { vDialog } from '../dialog'
 import { conversationHistory, citationExtension } from '../chatStream.js'
+import { formatScore } from '../relevance.js'
 import FileDetail from './FileDetail.vue'
 import WikiBrowser from './WikiBrowser.vue'
 
@@ -97,7 +98,7 @@ const ask = async ({ question, kbId }) => {
       onEvent(event, data) {
         if (run !== generation) return
         const current = turns.value[index]
-        if (event === 'status') stage.value = ({ searching: '正在检索知识…', thinking: '正在思考…', generating: '正在生成回答…', verifying: '正在核验答案来源…', correcting: '正在修正证据不足的内容…' })[data.stage] || '正在处理…'
+        if (event === 'status') stage.value = ({ searching: '正在检索知识…', thinking: '正在思考…', generating: '正在生成回答…', verifying: '正在核验答案来源…', correcting: '正在修正回答…' })[data.stage] || '正在处理…'
         if (event === 'sources') current.sources = data.sources || []
         if (event === 'delta') { stage.value = '正在生成回答…'; followAnswer(); current.answer += data.text || '' }
         if (event === 'done') {
@@ -182,7 +183,7 @@ defineExpose({ ask })
           <p v-if="turn.stopped" class="text-slate-500 text-sm py-2">已停止生成，以上回答可能不完整。</p>
           <p v-if="turn.truncated" class="text-amber-700 text-sm py-2">回答达到长度上限，请缩小问题范围后重试。</p>
           <details v-if="turn.sources.length" class="chat-sources">
-            <summary>参考资料 · {{ turn.sources.length }} 条（点击回答中的编号查看原文）</summary>
+            <summary>参考资料 · {{ turn.sources.length }} 条（{{ turn.answer ? '点击回答中的编号查看原文' : '点击资料查看详情' }}）</summary>
             <div class="chat-sources-list">
               <button v-for="source in turn.sources" :key="source.id" type="button" class="chat-source" @click="openSource(source)">
                 <div class="chat-source-head">
@@ -191,6 +192,9 @@ defineExpose({ ask })
                     {{ source.result.wiki ? 'Wiki' : '原文' }}
                   </span>
                   <span class="chat-source-title">{{ source.result.wiki?.page.title || source.result.file?.filename || '资料' }}</span>
+                  <span v-if="formatScore(source.result)" class="chat-source-score" title="资料与本轮检索词的匹配程度，不代表答案正确率">
+                    相关度 <strong>{{ formatScore(source.result) }}</strong>
+                  </span>
                 </div>
                 <small>{{ source.result.content.slice(0, 180) }}</small>
               </button>
@@ -264,15 +268,21 @@ defineExpose({ ask })
 @keyframes chatPulse { 0%, 100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.15); } }
 .chat-sources { margin-top: .9rem; font-size: .8rem; color: var(--color-text-secondary); }
 .chat-sources summary { cursor: pointer; user-select: none; }
-.chat-sources-list { display: grid; gap: .5rem; margin-top: .5rem; }
-.chat-source { display: block; width: 100%; text-align: left; padding: .65rem .8rem; background: var(--color-surface-subtle); border: 1px solid var(--color-border); border-radius: .6rem; }
+.chat-sources-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin-top: .5rem; }
+.chat-source { display: block; width: 100%; text-align: left; padding: .65rem .8rem; background: var(--color-surface-subtle); border: 1px solid var(--color-border); border-radius: .6rem; container-type: inline-size; }
 .chat-source:hover { border-color: var(--color-primary); background: var(--color-primary-bg); }
 .chat-source-head { display: flex; align-items: center; gap: .45rem; }
 .chat-source-index { color: var(--color-primary); font-weight: 700; font-size: .78rem; flex: none; }
 .chat-source-tag { padding: 1px 6px; border-radius: 999px; font-size: .7rem; font-weight: 600; flex: none; }
 .chat-source-tag.is-wiki { background: var(--color-primary-light); color: var(--color-primary); }
 .chat-source-tag.is-doc { background: var(--color-chip-bg); color: var(--color-text-secondary); }
-.chat-source-title { color: var(--color-text-heading); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-source small { display: block; margin-top: .35rem; color: var(--color-text-muted); line-height: 1.5; }
+.chat-source-title { min-width: 0; color: var(--color-text-heading); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-source-score { flex: none; margin-left: auto; white-space: nowrap; font-size: .75rem; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+.chat-source-score strong { color: var(--color-primary); font-weight: 600; }
+.chat-source small { display: block; margin-top: .35rem; color: var(--color-text-muted); line-height: 1.5; overflow-wrap: anywhere; }
+@container (max-width: 22rem) {
+  .chat-source-head { flex-wrap: wrap; }
+  .chat-source-title { order: 1; flex-basis: 100%; }
+}
 .chat-turn-actions { display: flex; align-items: center; gap: .25rem; margin-top: .65rem; padding-top: .5rem; border-top: 1px solid var(--color-border-light); }
 </style>

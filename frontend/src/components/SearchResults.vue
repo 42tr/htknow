@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import FileDetail from './FileDetail.vue'
 import WikiBrowser from './WikiBrowser.vue'
 import { api } from '../api.js'
+import { formatScore, resultScore } from '../relevance.js'
 
 const selected = ref(null)
 const sourceFile = ref(null)
@@ -95,12 +96,6 @@ const props = defineProps({
 const knowledgeBases = computed(() =>
   [...new Set(props.results.map((item) => item.kb?.name).filter(Boolean))].sort(),
 )
-const resultScore = (item) => Number(item.score ?? item.judge_score ?? item.relevance ?? 0)
-const formatScore = (item) => {
-  const score = resultScore(item)
-  if (!score || Number.isNaN(score)) return ''
-  return score <= 1 ? `${Math.round(score * 100)}%` : score.toFixed(2)
-}
 
 const filteredResults = computed(() => {
   const items = props.results.filter((item) => {
@@ -113,7 +108,7 @@ const filteredResults = computed(() => {
   return [...items].sort((a, b) =>
     sortBy.value === 'newest'
       ? Number(b.file?.created_at || 0) - Number(a.file?.created_at || 0)
-      : resultScore(b) - resultScore(a),
+      : (resultScore(b) ?? 0) - (resultScore(a) ?? 0),
   )
 })
 

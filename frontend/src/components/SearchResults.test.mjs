@@ -2,12 +2,14 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { resultScore } from '../relevance.js'
 
 function subject(results, getFile = async (id) => ({ id })) {
   const source = readFileSync(new URL('./SearchResults.vue', import.meta.url), 'utf8')
     .match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
   let onResultsChanged
   const sandbox = {
+    resultScore,
     ref: (value) => ({ value }),
     computed: (get) => ({ get value() { return get() } }),
     defineProps: () => ({ results }),

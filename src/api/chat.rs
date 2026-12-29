@@ -387,6 +387,10 @@ async fn run_chat(
                     attempt += 1;
                 }
                 send(tx, "status", json!({"stage":"correcting"})).await?;
+                if let Some(focused) = error.downcast_ref::<grounding::FocusedDraft>() {
+                    draft = focused.0.clone();
+                    continue;
+                }
                 let split =
                     if let Some(compound) = error.downcast_ref::<grounding::CompoundClaim>().filter(|c| c.can_split) {
                         match grounding::split_answer(&draft, compound.index, &sources).await {
