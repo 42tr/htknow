@@ -47,7 +47,7 @@ export const vDialog = {
       }
       const first = items[0],
         last = items.at(-1)
-      if (event.shiftKey && document.activeElement === first) {
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === el)) {
         event.preventDefault()
         last.focus()
       } else if (!event.shiftKey && document.activeElement === last) {
@@ -55,13 +55,24 @@ export const vDialog = {
         first.focus()
       }
     }
+    // Removing or disabling an action (e.g. after saving) can leave Escape and Tab on the body.
+    const keepFocus = (event) => {
+      if (event.relatedTarget) return
+      queueMicrotask(() => {
+        if (el.isConnected && document.activeElement === document.body) {
+          el.focus({ preventScroll: true })
+        }
+      })
+    }
     el.tabIndex = -1
+    el.addEventListener('focusout', keepFocus)
     el.addEventListener('keydown', handleKey)
     // Accept keyboard input as soon as the opening transition starts.
     const initialFocus = controls()[0] || el
     initialFocus.focus({ preventScroll: true })
     el._dialogCleanup = () => {
       el.removeEventListener('keydown', handleKey)
+      el.removeEventListener('focusout', keepFocus)
       unlockScroll()
       if (previous?.isConnected) previous.focus()
     }

@@ -2,6 +2,8 @@
 import { ref, onMounted } from 'vue'
 import { api } from '../api'
 import { confirmDialog, toast } from '../feedback'
+import { Check, ChevronDown, ChevronUp, ExternalLink, LoaderCircle, Pencil, RefreshCw, X } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import BaseModal from './BaseModal.vue'
 
 const props = defineProps({
@@ -121,35 +123,27 @@ onMounted(loadSlices)
 
 <template>
   <BaseModal
-    title="文件切片"
+    :title="`文件切片${slices.length ? ' · ' + slices.length : ''}`"
     :subtitle="file.filename"
     size="lg"
     :close-disabled="saving"
     @close="emit('close')"
   >
     <div class="p-6">
-      <div v-if="loading" class="flex justify-center py-12">
-        <div class="flex items-center gap-3 text-slate-500">
-          <svg class="animate-spin h-5 w-5" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-          </svg>
-          <span>加载切片...</span>
-        </div>
+      <div v-if="loading" class="flex justify-center py-12" role="status" aria-label="加载切片">
+        <LoaderCircle class="animate-spin" aria-hidden="true" />
       </div>
 
       <div v-else-if="error" class="text-center py-12">
         <p class="text-red-500 mb-4">{{ error }}</p>
-        <button type="button" class="secondary-button" @click="loadSlices">重试</button>
+        <IconButton :icon="RefreshCw" label="重试" class="secondary-button" @click="loadSlices" />
       </div>
 
       <div v-else-if="slices.length === 0" class="empty-state">
-        暂无切片数据
+        暂无切片
       </div>
 
       <div v-else class="space-y-3">
-        <p class="text-sm text-slate-500 mb-4">共 {{ slices.length }} 个切片</p>
-
         <div
           v-for="(slice, index) in slices"
           :key="slice.id"
@@ -168,14 +162,18 @@ onMounted(loadSlices)
                   >
                     {{ expandedSlice === slice.id ? slice.content : truncateText(slice.content) }}
                   </p>
-                  <button
-                    v-if="slice.content && slice.content.length > 200"
-                    type="button"
-                    class="mt-2 text-xs text-blue-600 hover:underline"
-                    @click="toggleExpand(slice.id)"
-                  >
-                    {{ expandedSlice === slice.id ? '收起内容' : '展开全部' }}
-                  </button>
+                  <div class="mt-2 flex items-center gap-1">
+                    <IconButton
+                      v-if="slice.content && slice.content.length > 200"
+                      :icon="expandedSlice === slice.id ? ChevronUp : ChevronDown"
+                      :label="expandedSlice === slice.id ? '收起内容' : '展开全部'"
+                      :aria-expanded="expandedSlice === slice.id"
+                      class="compact"
+                      @click="toggleExpand(slice.id)"
+                    />
+                    <IconButton :icon="Pencil" class="compact" label="编辑切片" @click="startEdit(slice)" />
+                    <IconButton v-if="canHighlight()" :icon="ExternalLink" class="compact" label="定位原文" @click="openViewer(slice)" />
+                  </div>
                 </div>
 
                 <div v-else class="space-y-3">
@@ -184,35 +182,12 @@ onMounted(loadSlices)
                     rows="6"
                     class="w-full p-3 text-sm text-slate-700 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
                     :disabled="saving"
-                    placeholder="请输入切片内容"
+                    aria-label="切片内容"
                   ></textarea>
                   <div class="dialog-actions">
-                    <button type="button" class="secondary-button" :disabled="saving" @click="cancelEdit">
-                      取消
-                    </button>
-                    <button type="button" class="primary-button" :disabled="saving" @click="saveEdit(slice)">
-                      {{ saving ? '保存中...' : '保存' }}
-                    </button>
+                    <IconButton :icon="X" label="取消" :disabled="saving" @click="cancelEdit" />
+                    <IconButton :icon="Check" label="保存" class="primary-button" :busy="saving" :disabled="saving" @click="saveEdit(slice)" />
                   </div>
-                </div>
-
-                <div class="mt-3 flex flex-wrap items-center gap-2">
-                  <button
-                    v-if="editingSliceId !== slice.id"
-                    type="button"
-                    class="inline-flex items-center gap-1 text-xs font-medium text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full hover:bg-blue-100"
-                    @click="startEdit(slice)"
-                  >
-                    <span>编辑</span>
-                  </button>
-                  <button
-                    v-if="canHighlight() && editingSliceId !== slice.id"
-                    type="button"
-                    class="inline-flex items-center gap-1 text-xs font-medium text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full hover:bg-amber-100"
-                    @click="openViewer(slice)"
-                  >
-                    <span>定位原文 ↗</span>
-                  </button>
                 </div>
               </div>
             </div>
@@ -220,13 +195,5 @@ onMounted(loadSlices)
         </div>
       </div>
     </div>
-
-    <template #footer>
-      <div class="dialog-actions">
-        <button type="button" class="secondary-button" :disabled="saving" @click="emit('close')">
-          关闭
-        </button>
-      </div>
-    </template>
   </BaseModal>
 </template>

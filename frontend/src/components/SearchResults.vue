@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { BookOpen, ChevronRight, Clock3, FileText, Folder, Image, SearchX } from '@lucide/vue'
 import FileDetail from './FileDetail.vue'
 import WikiBrowser from './WikiBrowser.vue'
 import { api } from '../api.js'
@@ -162,37 +163,16 @@ watch(
       </div>
 
       <!-- Empty State -->
-      <div v-else-if="results.length === 0 && !failed" class="text-center py-12">
-        <div class="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4">
-          <svg class="w-8 h-8 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
-            />
-          </svg>
-        </div>
-        <p class="text-slate-500">
-          {{ searched ? '没有找到相关内容' : '知识就在你的资料里' }}
-        </p>
-        <p class="text-sm text-slate-400 mt-2">
-          {{
-            searched
-              ? '试试更简短的关键词，或扩大知识库范围。'
-              : '输入关键词，查找文档中的内容与出处。'
-          }}
-        </p>
+      <div v-else-if="!results.length && !failed && searched" class="empty-state" role="status">
+        <SearchX :size="28" class="mx-auto mb-3" aria-hidden="true" />
+        无搜索结果
       </div>
 
-      <p v-else-if="failed" class="text-center py-12 text-slate-500">
-        本次搜索未完成，请调整后重试。
-      </p>
-
-      <!-- Results -->
-      <div v-else class="space-y-3">
+      <div v-else-if="results.length && !failed" class="space-y-3">
         <div class="result-toolbar">
-          <p class="tabular-nums">显示 {{ filteredResults.length }} / {{ results.length }} 个结果</p>
+          <p class="tabular-nums" role="status">
+            <span v-if="filteredResults.length !== results.length">{{ filteredResults.length }} / </span>{{ results.length }} 条
+          </p>
           <select v-model="kbFilter" aria-label="按知识库筛选">
             <option value="">所有知识库</option>
             <option v-for="name in knowledgeBases" :key="name" :value="name">{{ name }}</option>
@@ -204,12 +184,12 @@ watch(
             <option value="wiki">Wiki</option>
           </select>
           <select v-model="sortBy" aria-label="结果排序">
-            <option value="relevance">相关度优先</option>
+            <option value="relevance">相关度</option>
             <option value="newest">最新上传</option>
           </select>
         </div>
 
-        <div v-if="!filteredResults.length" class="empty-state">当前筛选条件下没有结果。</div>
+        <div v-if="!filteredResults.length" class="empty-state">无匹配结果</div>
 
         <div
           v-for="result in filteredResults"
@@ -226,6 +206,7 @@ watch(
           <div class="flex items-start gap-4">
             <div
               class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0"
+              :title="resultKind(result).label"
               :class="
                 resultKind(result).id === 'wiki'
                   ? 'bg-blue-50 text-blue-600'
@@ -234,18 +215,11 @@ watch(
                     : 'bg-amber-50 text-amber-600'
               "
             >
-              <svg v-if="resultKind(result).id === 'wiki'" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v14H7.5A2.5 2.5 0 0 0 5 19.5z" />
-                <path stroke-linecap="round" stroke-linejoin="round" d="M5 19.5A2.5 2.5 0 0 1 7.5 17H19v4H7.5A2.5 2.5 0 0 1 5 19.5z" />
-              </svg>
-              <svg v-else-if="resultKind(result).id === 'image'" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="3" y="5" width="18" height="14" rx="2" />
-                <circle cx="8.5" cy="10" r="1.5" />
-                <path stroke-linecap="round" stroke-linejoin="round" d="m21 15-5-5L5 19" />
-              </svg>
-              <svg v-else class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M6 3h8l4 4v14H6zM14 3v5h5M9 13h6M9 17h6" />
-              </svg>
+              <component
+                :is="result.wiki ? BookOpen : isImageFile(result.file?.filename) ? Image : FileText"
+                :size="18"
+                aria-hidden="true"
+              />
             </div>
             <div class="flex-1 min-w-0">
               <div class="flex items-center justify-between gap-2 mb-1">
@@ -259,18 +233,6 @@ watch(
                       <template v-else>{{ seg.text }}</template>
                     </template>
                   </h3>
-                  <span
-                    class="px-1.5 py-0.5 text-[11px] rounded-md font-medium shrink-0"
-                    :class="
-                      resultKind(result).id === 'wiki'
-                        ? 'bg-blue-50 text-blue-600'
-                        : resultKind(result).id === 'image'
-                          ? 'bg-purple-50 text-purple-600'
-                          : 'bg-slate-100 text-slate-600'
-                    "
-                  >
-                    {{ resultKind(result).label }}
-                  </span>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
                   <span
@@ -278,21 +240,14 @@ watch(
                     class="text-[11px] text-slate-400 tabular-nums"
                     title="匹配相关度"
                   >
-                    相关度 {{ formatScore(result) }}
+                    {{ formatScore(result) }}
                   </span>
-                  <svg
-                    class="w-4 h-4 text-slate-300 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-                  </svg>
+                  <ChevronRight :size="16" class="opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
                 </div>
               </div>
-              <p class="text-slate-600 text-sm line-clamp-2 mb-2">
+              <p v-if="result.content" class="text-slate-600 text-sm line-clamp-2 mb-2">
                 <template
-                  v-for="(seg, idx) in highlightSegments(result.content || (isImageFile(result.file?.filename) ? '图片匹配结果' : '无内容预览'), query)"
+                  v-for="(seg, idx) in highlightSegments(result.content, query)"
                   :key="idx"
                 >
                   <mark v-if="seg.hit" class="search-hit">{{ seg.text }}</mark>
@@ -301,25 +256,11 @@ watch(
               </p>
               <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400 tabular-nums">
                 <span v-if="result.kb?.name" class="flex items-center gap-1">
-                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M5 19a2 2 0 01-2-2V7a2 2 0 012-2h4l2 2h4a2 2 0 012 2v1M5 19h14a2 2 0 002-2v-5a2 2 0 00-2-2H9a2 2 0 00-2 2v5a2 2 0 01-2 2z"
-                    />
-                  </svg>
+                  <Folder :size="14" aria-hidden="true" />
                   {{ result.kb.name }}
                 </span>
                 <span v-if="result.file?.created_at" class="flex items-center gap-1">
-                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
-                    />
-                  </svg>
+                  <Clock3 :size="14" aria-hidden="true" />
                   {{ formatDate(result.file.created_at) }}
                 </span>
               </div>

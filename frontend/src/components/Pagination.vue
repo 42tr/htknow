@@ -1,4 +1,6 @@
 <script setup>
+import { ChevronLeft, ChevronRight } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import { computed } from 'vue'
 
 const props = defineProps({
@@ -61,53 +63,43 @@ function onSizeChange(event) {
 </script>
 
 <template>
-  <div v-if="total > 0" class="flex flex-col sm:flex-row items-center justify-between gap-3 mt-6">
-    <div class="text-sm text-slate-500">
-      共 {{ total }} 条，第 {{ page }} / {{ totalPages }} 页
-    </div>
-    <div class="flex items-center gap-2">
-      <select
-        :value="size"
-        @change="onSizeChange"
-        class="px-2 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-      >
-        <option v-for="s in sizes" :key="s" :value="s">{{ s }} 条/页</option>
-      </select>
-
+  <nav v-if="total > Math.min(...sizes, size)" aria-label="分页" class="pagination">
+    <select :value="size" aria-label="每页条数" @change="onSizeChange">
+      <option v-for="s in sizes" :key="s" :value="s">{{ s }} / 页</option>
+    </select>
+    <div class="flex items-center gap-1">
+      <IconButton :icon="ChevronLeft" label="上一页" :disabled="page <= 1" @click="prev" />
       <button
+        v-for="(p, i) in visiblePages"
+        :key="i"
         type="button"
-        :disabled="page <= 1"
-        @click="prev"
-        class="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
-      >
-        上一页
-      </button>
-
-      <button
-        v-for="p in visiblePages"
-        :key="String(p) + '-' + page"
-        type="button"
+        class="page-number icon-button"
+        :aria-current="p === page ? 'page' : undefined"
         :disabled="p === '...'"
-        @click="() => setPage(p)"
-        :class="[
-          'px-3 py-1.5 text-sm border rounded-md min-w-[2.5rem]',
-          p === page
-            ? 'bg-blue-600 border-blue-600 text-white'
-            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50',
-          p === '...' && 'cursor-default opacity-60'
-        ]"
+        @click="setPage(p)"
       >
         {{ p }}
       </button>
-
-      <button
-        type="button"
-        :disabled="page >= totalPages"
-        @click="next"
-        class="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
-      >
-        下一页
-      </button>
+      <span class="page-summary">{{ page }} / {{ totalPages }}</span>
+      <IconButton :icon="ChevronRight" label="下一页" :disabled="page >= totalPages" @click="next" />
     </div>
-  </div>
+  </nav>
 </template>
+
+<style scoped>
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+.pagination select { padding: 6px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 8px; }
+.page-summary { display: none; }
+@media (max-width: 620px) {
+  .page-number { display: none; }
+  .page-summary { display: inline; }
+}
+</style>

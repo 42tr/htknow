@@ -1,4 +1,6 @@
 <script setup>
+import { RotateCcw, X } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../api.js'
 import { confirmDialog } from '../feedback'
@@ -121,7 +123,7 @@ watch(
           <h4>历史版本</h4>
           <p class="wiki-drawer-sub">{{ title }} · 当前 v{{ currentVersion }}</p>
         </div>
-        <button class="plain-button" aria-label="关闭历史版本" @click="emit('close')">✕</button>
+        <IconButton :icon="X" label="关闭历史版本" @click="emit('close')" />
       </header>
 
       <p v-if="error" class="inline-error wiki-error">{{ error }}</p>
@@ -141,7 +143,7 @@ watch(
             </button>
           </li>
           <li v-if="!revisions.length" class="wiki-empty-line">
-            还没有历史版本。页面内容第一次被改写时，旧版本会自动留档在这里。
+            暂无历史版本
           </li>
         </ul>
       </div>
@@ -150,12 +152,18 @@ watch(
         <div class="wiki-diff-head">
           <span class="wiki-diff-range">v{{ selected.version }} → 当前 v{{ currentVersion }}</span>
           <span class="wiki-diff-stat">+{{ diff.stat.added }} / −{{ diff.stat.removed }}</span>
-          <button v-if="canEdit" class="secondary-button" :disabled="reverting || diff.identical" @click="revert">
-            {{ reverting ? '回滚中…' : '回滚到此版本' }}
-          </button>
+          <IconButton
+            v-if="canEdit"
+            :icon="RotateCcw"
+            label="回滚到此版本"
+            class="ml-auto secondary-button"
+            :busy="reverting"
+            :disabled="reverting || diff.identical"
+            @click="revert"
+          />
         </div>
         <p v-if="loadingSelected" class="wiki-empty-line">正在加载版本内容…</p>
-        <p v-else-if="diff.identical" class="wiki-empty-line">与当前内容一致，无需回滚。</p>
+        <p v-else-if="diff.identical" class="wiki-empty-line">内容一致</p>
         <pre v-else class="wiki-diff-body"><span
           v-for="(line, index) in diff.rows"
           :key="index"

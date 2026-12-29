@@ -3,6 +3,9 @@ import { ref, watch } from 'vue'
 import { api } from '../api'
 import { confirmDialog, toast } from '../feedback'
 import { ensureSliceTypes, sliceTypes, sliceTypesError, sliceTypesLoading } from '../store'
+import { Check, LoaderCircle, RefreshCw, TriangleAlert } from '@lucide/vue'
+import ChoiceGroup from './ChoiceGroup.vue'
+import IconButton from './IconButton.vue'
 import BaseModal from './BaseModal.vue'
 
 const props = defineProps({
@@ -60,50 +63,28 @@ const handleUpdate = async () => {
     @close="emit('close')"
   >
     <div class="p-6 space-y-5">
-      <div v-if="sliceTypesLoading" class="text-sm text-slate-500">加载切片方式...</div>
+      <div v-if="sliceTypesLoading" role="status" aria-label="加载切片方式"><LoaderCircle class="animate-spin" aria-hidden="true" /></div>
       <div v-else-if="sliceTypesError" class="inline-error">
         {{ sliceTypesError }}
-        <button type="button" class="underline ml-2" @click="ensureSliceTypes(true)">重试</button>
+        <IconButton :icon="RefreshCw" class="compact" label="重试" @click="ensureSliceTypes(true)" />
       </div>
-      <div v-else class="space-y-2">
-        <label
-          v-for="type in sliceTypes"
-          :key="type.value"
-          :class="[
-            'flex items-start gap-3 p-3 rounded-xl border-2 cursor-pointer transition-all',
-            selectedSliceType === type.value
-              ? 'border-blue-500 bg-blue-50'
-              : 'border-slate-200 hover:border-slate-300',
-          ]"
-        >
-          <input
-            v-model="selectedSliceType"
-            type="radio"
-            :value="type.value"
-            class="mt-1 w-4 h-4"
-          />
-          <div>
-            <p class="font-medium text-sm text-slate-800">{{ type.label }}</p>
-            <p class="text-xs text-slate-500 mt-0.5">{{ type.description }}</p>
-          </div>
-        </label>
-      </div>
-
-      <div class="bg-amber-50 border border-amber-200 rounded-xl p-3">
-        <p class="text-xs text-amber-800 leading-relaxed">
-          <span class="font-semibold">注意：</span>修改切片方式将删除现有切片并重新处理文件。
-        </p>
-      </div>
+      <ChoiceGroup v-else v-model="selectedSliceType" label="切片方式" :options="sliceTypes" class="[&_legend]:sr-only" />
+      <p class="flex items-center gap-2 text-xs text-amber-800 bg-amber-50 rounded-xl p-3">
+        <TriangleAlert :size="16" aria-hidden="true" />
+        将删除现有切片并重新解析
+      </p>
     </div>
 
     <template #footer>
       <div class="dialog-actions">
-        <button type="button" class="secondary-button" :disabled="updating" @click="emit('close')">
-          取消
-        </button>
-        <button type="button" class="primary-button" :disabled="updating" @click="handleUpdate">
-          {{ updating ? '更新中...' : '确认修改' }}
-        </button>
+        <IconButton
+          :icon="Check"
+          class="primary-button"
+          label="确认修改并重新解析"
+          :busy="updating"
+          :disabled="updating"
+          @click="handleUpdate"
+        />
       </div>
     </template>
   </BaseModal>

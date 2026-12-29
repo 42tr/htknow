@@ -4,6 +4,8 @@ import { api } from '../api.js'
 import { theme } from '../theme.js'
 import { entityColor, entityLabel, relationLabel } from '../graphTypes.js'
 import BaseModal from './BaseModal.vue'
+import { RefreshCw } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import GraphIcon from './GraphIcon.vue'
 
 const props = defineProps({ entityId: { type: Number, required: true } })
@@ -47,12 +49,11 @@ onMounted(loadEntityDetail)
     </template>
     <p v-if="loading" class="graph-empty" role="status">正在加载实体详情…</p>
     <div v-else-if="error" class="graph-empty graph-failure" role="alert">
-      {{ error }}<button type="button" class="secondary-button" @click="loadEntityDetail">重试</button>
+      {{ error }}<IconButton :icon="RefreshCw" label="重试" class="secondary-button" @click="loadEntityDetail" />
     </div>
     <div v-else-if="entity" class="graph-detail">
       <dl>
         <div><dt>实体 ID</dt><dd>{{ entity.id }}</dd></div>
-        <div><dt>实体类型</dt><dd>{{ entityLabel(entity.entity_type) }}</dd></div>
         <div v-if="entity.file_id"><dt>来源文件 ID</dt><dd>{{ entity.file_id }}</dd></div>
         <div v-if="entity.kb_id"><dt>知识库 ID</dt><dd>{{ entity.kb_id }}</dd></div>
       </dl>

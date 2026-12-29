@@ -4,6 +4,8 @@ import { vDialog } from '../dialog'
 import { api } from '../api.js'
 import { entityColor, entityLabel } from '../graphTypes.js'
 import { theme } from '../theme.js'
+import { RefreshCw, Search } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import GraphIcon from './GraphIcon.vue'
 import EntityDetail from './EntityDetail.vue'
 import GraphVisualization from './GraphVisualization.vue'
@@ -54,7 +56,7 @@ const buildStatus = computed(
     ({
       running: '正在构建图谱',
       completed: '图谱已构建',
-      failed: '图谱构建失败，可重新解析文件后重试',
+      failed: '图谱构建失败',
     })[stats.value?.build?.status] || '',
 )
 const color = type => entityColor(type, theme.value === 'dark')
@@ -156,10 +158,10 @@ watch(
           </div>
           <div class="graph-view-toggle" role="group" aria-label="图谱视图">
             <button type="button" :aria-pressed="viewMode === 'graph'" aria-label="图谱" title="图谱" @click="viewMode = 'graph'">
-              <GraphIcon name="graph" /><span>图谱</span>
+              <GraphIcon name="graph" />
             </button>
             <button type="button" :aria-pressed="viewMode === 'list'" aria-label="实体列表" title="实体列表" @click="viewMode = 'list'">
-              <GraphIcon name="list" /><span>实体列表</span>
+              <GraphIcon name="list" />
             </button>
           </div>
           <div class="graph-heading-actions">
@@ -184,9 +186,9 @@ watch(
           <form class="graph-list-controls" @submit.prevent="loadEntities">
             <label class="graph-search">
               <GraphIcon name="search" />
-              <input v-model="searchQuery" type="search" placeholder="搜索实体名称" aria-label="搜索实体名称" @input="!$event.target.value && loadEntities()" />
+              <input v-model="searchQuery" type="search" placeholder="搜索实体" aria-label="搜索实体名称" @input="!$event.target.value && loadEntities()" />
             </label>
-            <button type="submit" class="secondary-button">搜索</button>
+            <IconButton :icon="Search" label="搜索实体" type="submit" class="secondary-button" />
           </form>
           <div v-if="entityTypes.length" class="graph-chips">
             <button type="button" class="graph-chip" :aria-pressed="!selectedEntityType"
@@ -197,11 +199,11 @@ watch(
             </button>
           </div>
           <div v-if="entityError" class="graph-empty" role="alert">
-            {{ entityError }}<button type="button" class="secondary-button" @click="loadEntities">重试</button>
+            {{ entityError }}<IconButton :icon="RefreshCw" label="重试" class="secondary-button" @click="loadEntities" />
           </div>
           <p v-else-if="loading" class="graph-empty" role="status">正在加载实体…</p>
           <p v-else-if="!entities.length" class="graph-empty">
-            {{ searchQuery || selectedEntityType ? '没有匹配的实体' : '暂无实体数据，解析文档后可在此查看。' }}
+            {{ searchQuery || selectedEntityType ? '无匹配实体' : '暂无实体' }}
           </p>
           <div v-else class="graph-entity-list">
             <div class="graph-list-head" aria-hidden="true">

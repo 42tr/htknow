@@ -2,6 +2,8 @@
 import { ref, onMounted } from 'vue'
 import { api } from '../api'
 import { vMenu } from '../dialog'
+import { BookOpen, ChevronDown, Ellipsis, FolderPlus, Network, RefreshCw } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import ResourceIcon from './ResourceIcon.vue'
 const props = defineProps({
   parentId: { default: null },
@@ -81,17 +83,17 @@ onMounted(load)
         </button>
         <details v-menu class="directory-actions" @click.stop>
           <summary :aria-label="`${kb.name} 的更多操作`" title="更多操作">
-            ...
+            <Ellipsis :size="16" aria-hidden="true" />
           </summary>
           <div class="directory-action-menu">
             <button type="button" @click="runAction($event, 'graph', kb)">
-              知识图谱
+              <Network :size="15" aria-hidden="true" /> 知识图谱
             </button>
             <button type="button" @click="runAction($event, 'wiki', kb)">
-              知识库 Wiki
+              <BookOpen :size="15" aria-hidden="true" /> Wiki
             </button>
             <button type="button" @click="runAction($event, 'create', kb)">
-              新建知识库
+              <FolderPlus :size="15" aria-hidden="true" /> 新建知识库
             </button>
             <button
               type="button"
@@ -101,7 +103,7 @@ onMounted(load)
               "
               @click="runAction($event, 'reparse', kb)"
             >
-              重新解析
+              <RefreshCw :size="15" aria-hidden="true" /> 重新解析
             </button>
           </div>
         </details>
@@ -119,15 +121,16 @@ onMounted(load)
       />
     </div>
     <p v-if="error" class="inline-error">
-      {{ error }} <button @click="load">重试</button>
+      {{ error }} <IconButton :icon="RefreshCw" class="compact" label="重试" @click="load" />
     </p>
-    <button
+    <IconButton
       v-if="items.length < total || loading"
-      class="plain-button"
+      :icon="ChevronDown"
+      class="compact"
+      label="加载更多目录"
+      :busy="loading"
       :disabled="loading"
       @click="load"
-    >
-      {{ loading ? '加载中…' : '加载更多目录' }}
-    </button>
+    />
   </div>
 </template>

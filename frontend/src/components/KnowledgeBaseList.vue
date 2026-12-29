@@ -4,6 +4,10 @@ import { api } from '../api'
 import { vDialog, vMenu } from '../dialog'
 import { confirmDialog, toast } from '../feedback'
 import { ensureSliceTypes, setCurrentKb } from '../store'
+import { BookOpen, CheckCheck, ChevronDown, ChevronRight, ChevronUp, Download, Ellipsis, Eye, FileText, Folder, FolderInput, FolderPlus, Globe, HardDrive, House, Lock, Network, Pencil, RefreshCw, Search, ShieldCheck, Trash2, Upload, Users, X } from '@lucide/vue'
+import FileStatusIcon from './FileStatusIcon.vue'
+import IconButton from './IconButton.vue'
+import IconLabel from './IconLabel.vue'
 import LibraryWave from './LibraryWave.vue'
 import KnowledgeDirectory from './KnowledgeDirectory.vue'
 import FileCard from './FileCard.vue'
@@ -113,7 +117,7 @@ const openWorkspaceGraph = () => {
   graphScope.value = {
     kbId,
     title: kbId ? '知识图谱' : '全局知识图谱',
-    subtitle: kbId ? currentKb.value.name : '所有知识库的实体与关系',
+    subtitle: kbId ? currentKb.value.name : '',
   }
 }
 
@@ -195,7 +199,7 @@ const addExportRecord = (result) => {
     exportRecords.value = exportRecords.value.slice(0, 50)
   }
   saveExportRecords()
-  toast.success('知识库导出完成，可在下方导出记录下载')
+  toast.success('知识库已导出')
 }
 
 const clearExportRecords = () => {
@@ -231,12 +235,11 @@ const statusSegments = computed(() => {
   ].filter((seg) => seg.pct > 0)
 })
 
-const statsSubtitle = computed(() => {
-  if (currentKb.value && currentKb.value.id !== null) {
-    return `覆盖 ${currentKb.value.name} 及其子知识库`
-  }
-  return '覆盖所有知识库（含待归类文件）'
-})
+const permissions = {
+  admin: { icon: ShieldCheck, label: '管理员' },
+  editor: { icon: Pencil, label: '可写' },
+  viewer: { icon: Eye, label: '只读' },
+}
 
 const getCurrentKbId = () => currentKb.value?.id ?? null
 
@@ -793,36 +796,16 @@ onBeforeUnmount(() => {
     <button type="button" class="directory-toggle" aria-controls="library-directory"
       :aria-expanded="directoryOpen" @click="directoryOpen = !directoryOpen">
       <ResourceIcon type="library" class="directory-root-icon" />
-      资料目录
-      <span>{{ directoryOpen ? '收起 −' : '展开 ＋' }}</span>
+      目录
+      <component :is="directoryOpen ? ChevronUp : ChevronDown" :size="16" aria-hidden="true" />
     </button>
-    <aside id="library-directory" class="directory-panel" :class="{ expanded: directoryOpen }">
-      <div class="directory-heading">资料目录</div>
+    <aside id="library-directory" class="directory-panel" aria-label="资料目录" :class="{ expanded: directoryOpen }">
       <div class="directory-root-row" :class="{ active: currentKb?.id == null }">
         <button type="button" class="directory-root" @click="navigateToKb(null)">
           <ResourceIcon type="library" class="directory-root-icon" />
           <span>全部知识库</span>
         </button>
-        <button
-          type="button"
-          class="directory-export"
-          aria-label="导出知识库"
-          title="导出知识库"
-          @click="showExportModal = true"
-        >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M12 3v12m0 0 4-4m-4 4-4-4" />
-            <path d="M5 17v3h14v-3" />
-          </svg>
-        </button>
+        <IconButton :icon="Download" label="导出知识库" class="compact" @click="showExportModal = true" />
       </div>
       <KnowledgeDirectory
         :key="directoryVersion"
@@ -849,73 +832,46 @@ onBeforeUnmount(() => {
       <div class="workspace-toolbar">
         <LibraryWave />
         <div class="workspace-toolbar-summary">
-          <nav
-            v-if="currentKb?.id != null"
-            class="kb-breadcrumbs"
-            aria-label="知识库路径"
-          >
-            <button type="button" @click="navigateToKb(null)">全部知识库</button>
+          <nav v-if="currentKb?.id" class="kb-breadcrumbs" aria-label="知识库路径">
+            <IconButton :icon="House" class="compact" label="全部知识库" @click="navigateToKb(null)" />
             <template v-for="crumb in breadcrumbs" :key="crumb.id">
-              <span class="kb-crumb-sep" aria-hidden="true">/</span>
-              <button type="button" @click="navigateToKb(crumb.id)">
-                {{ crumb.name }}
-              </button>
+              <ChevronRight :size="14" aria-hidden="true" />
+              <button type="button" @click="navigateToKb(crumb.id)">{{ crumb.name }}</button>
             </template>
-            <span class="kb-crumb-sep" aria-hidden="true">/</span>
-            <span class="kb-crumb-current" aria-current="page">{{ currentKb.name }}</span>
+            <ChevronRight :size="14" aria-hidden="true" />
+            <h1 aria-current="page" class="min-w-0 line-clamp-2" :title="currentKb.name">{{ currentKb.name }}</h1>
           </nav>
-          <div v-else class="library-caption">
-            <ResourceIcon type="library" class="directory-root-icon" /> 知识空间
-          </div>
-          <h1>
-            {{ currentKb?.id ? currentKb.name : '全部知识库' }}
-          </h1>
-          <p class="tabular-nums">
-            {{ totalKbs }} 个{{ currentKb?.id ? '子知识库' : '知识库' }} · {{ totalFiles }} 个{{ currentKb?.id ? '文件' : '待归类文件' }}
-            <span v-if="currentKb?.description" class="library-description">{{ currentKb.description }}</span>
-          </p>
+          <h1 v-else>全部知识库</h1>
+          <p v-if="currentKb?.description" class="truncate" :title="currentKb.description">{{ currentKb.description }}</p>
         </div>
-        <div class="workspace-toolbar-actions flex-wrap">
-          <button
-            v-if="currentKb?.id"
-            type="button"
-            class="secondary-button"
-            @click="openWorkspaceWiki"
-          >
-            知识库 Wiki
-          </button>
-          <button type="button" class="secondary-button" @click="openWorkspaceGraph">
-            <svg width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-              <circle cx="5" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/>
-              <path d="m8 11 7-5m-7 7 7 5M18 8v8"/>
-            </svg>
-            知识图谱
-          </button>
-          <button
-            type="button"
+        <div class="workspace-toolbar-actions">
+          <IconButton v-if="currentKb?.id" :icon="BookOpen" class="secondary-button" label="知识库 Wiki" @click="openWorkspaceWiki" />
+          <IconButton :icon="Network" class="secondary-button" label="知识图谱" @click="openWorkspaceGraph" />
+          <IconButton
+            :icon="FolderPlus"
             class="primary-button"
+            label="新建知识库"
             @click="openCreateKnowledgeBase(currentKb?.id ? currentKb : null)"
-          >
-            ＋ 新建知识库
-          </button>
+          />
         </div>
       </div>
 
-      <!-- Status strip with stacked progress bar -->
-      <div class="status-strip-wrap">
+      <div v-if="stats.total || statsError || showStats" class="status-strip-wrap">
         <button
           type="button"
           class="status-strip tabular-nums"
           :aria-expanded="showStats"
+          :title="showStats ? '收起文件状态' : '查看文件状态'"
           @click="showStats = !showStats"
         >
           <strong>文件状态</strong>
-          <span><i class="status-seg-completed"></i>已完成 <b>{{ stats.completed }}</b></span>
-          <span><i class="status-seg-processing"></i>处理中 <b>{{ stats.processing }}</b></span>
-          <span v-if="stats.pending"><i class="status-seg-pending"></i>待处理 <b>{{ stats.pending }}</b></span>
-          <span :class="{ 'has-failures': stats.failed }"><i class="status-seg-failed"></i>失败 <b>{{ stats.failed }}</b></span>
-          <span v-if="stats.skipped"><i class="status-seg-skipped"></i>已跳过 <b>{{ stats.skipped }}</b></span>
-          <span>{{ showStats ? '收起 −' : '详情 ＋' }}</span>
+          <span v-if="statsError" class="text-red-600">{{ statsError }}</span>
+          <template v-else>
+            <FileStatusIcon v-for="seg in statusSegments" :key="seg.key" :state="seg.key">
+              <b>{{ stats[seg.key] }}</b>
+            </FileStatusIcon>
+          </template>
+          <component :is="showStats ? ChevronUp : ChevronDown" class="ml-auto" :size="18" aria-hidden="true" />
         </button>
         <div v-if="statusSegments.length" class="status-progress-bar" aria-hidden="true">
           <span
@@ -937,7 +893,6 @@ onBeforeUnmount(() => {
         :title="
           currentKb && currentKb.id !== null ? '知识库文件状态' : '全局文件状态'
         "
-        :subtitle="statsSubtitle"
         @retry="fetchStats(getCurrentKbId())"
         @reparse-failed="handleReparseFailedFiles"
         @locate-file="handleLocateFile"
@@ -963,37 +918,15 @@ onBeforeUnmount(() => {
         class="library-error rounded-xl border py-16 text-center"
       >
         <p class="mb-3">{{ error }}</p>
-        <button type="button" class="secondary-button" @click="loadKbContent(getCurrentKbId(), { emitRoute: false })">
-          重试
-        </button>
+        <IconButton :icon="RefreshCw" label="重试" class="secondary-button" @click="loadKbContent(getCurrentKbId(), { emitRoute: false })" />
       </div>
 
-      <!-- Empty State -->
       <div
-        v-else-if="childrenKbs.length === 0 && files.length === 0 && !filtering"
+        v-else-if="!childrenKbs.length && !files.length && !filtering"
         class="rounded-xl border border-dashed border-slate-300 bg-white py-16 text-center"
       >
-        <div
-          class="w-12 h-12 bg-slate-100 text-slate-400 rounded-xl flex items-center justify-center mx-auto mb-4"
-        >
-          <ResourceIcon type="folder" class="w-6 h-6" />
-        </div>
-        <p class="text-slate-600 font-medium">这里还没有资料</p>
-        <p class="text-xs text-slate-400 mt-1">
-          可先新建知识库分类整理，或直接上传第一份文件。
-        </p>
-        <div class="mt-5 flex items-center justify-center gap-3">
-          <button
-            type="button"
-            class="secondary-button"
-            @click="openCreateKnowledgeBase(currentKb?.id ? currentKb : null)"
-          >
-            ＋ 新建知识库
-          </button>
-          <button type="button" class="primary-button" @click="emit('upload')">
-            上传第一份文件
-          </button>
-        </div>
+        <p class="text-slate-500 mb-4">暂无资料</p>
+        <IconButton :icon="Upload" class="primary-button" label="上传文件" @click="emit('upload')" />
       </div>
 
       <!-- Grid for KBs and Files -->
@@ -1001,67 +934,33 @@ onBeforeUnmount(() => {
         <!-- Child KBs -->
         <section v-if="childrenKbs.length > 0">
           <h2 class="library-section-title">
-            {{ currentKb?.id ? '子知识库' : '知识库列表' }} <span>{{ totalKbs }}</span>
+            {{ currentKb?.id ? '子知识库' : '知识库' }} <span>{{ totalKbs }}</span>
           </h2>
           <div class="kb-list">
-            <div
+            <article
               v-for="kb in childrenKbs"
               :key="`kb-${kb.id}`"
-              role="button"
-              tabindex="0"
-              :aria-label="`进入知识库 ${kb.name}`"
               class="kb-card"
               @click="navigateToKb(kb.id)"
-              @keydown.enter="navigateToKb(kb.id)"
-              @keydown.space.prevent="navigateToKb(kb.id)"
             >
               <div class="kb-card-top">
-                <ResourceIcon type="folder" class="kb-resource-icon" />
-                <span v-if="kb.kb_type === 'storage'" class="kb-storage">存储型</span>
-                <!-- Compact actions: Wiki, Graph, Overflow menu -->
-                <div class="flex items-center gap-0.5 shrink-0" @click.stop @keydown.enter.stop @keydown.space.stop>
+                <span class="inline-flex" :title="kb.kb_type === 'storage' ? '仅存储' : '知识库'">
+                  <component :is="kb.kb_type === 'storage' ? HardDrive : Folder" class="kb-resource-icon" aria-hidden="true" />
+                </span>
+                <h3>
                   <button
-                    v-if="kb.kb_type !== 'storage'"
                     type="button"
-                    class="p-1.5 text-slate-400 hover:text-purple-500 hover:bg-purple-50 rounded-md transition-all"
-                    title="知识图谱"
-                    aria-label="打开知识图谱"
-                    @click="openKbGraph(kb)"
-                  >
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <circle cx="12" cy="12" r="3" />
-                      <circle cx="4" cy="8" r="2" />
-                      <circle cx="20" cy="8" r="2" />
-                      <circle cx="4" cy="16" r="2" />
-                      <circle cx="20" cy="16" r="2" />
-                      <line x1="6" y1="8" x2="9" y2="10" />
-                      <line x1="18" y1="8" x2="15" y2="10" />
-                      <line x1="6" y1="16" x2="9" y2="14" />
-                      <line x1="18" y1="16" x2="15" y2="14" />
-                    </svg>
-                  </button>
-                  <button
-                    v-if="kb.kb_type !== 'storage'"
-                    type="button"
-                    class="p-1.5 text-slate-400 hover:text-blue-500 hover:bg-blue-50 rounded-md transition-all"
-                    title="知识库 Wiki"
-                    aria-label="打开知识库 Wiki"
-                    @click="openKbWiki(kb)"
-                  >
-                    <svg
-                      class="w-4 h-4"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.8"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      viewBox="0 0 24 24"
-                    >
-                      <path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v14H7.5A2.5 2.5 0 0 0 5 19.5z" />
-                      <path d="M5 19.5A2.5 2.5 0 0 1 7.5 17H19v4H7.5A2.5 2.5 0 0 1 5 19.5z" />
-                      <path d="M9 7.5h6M9 11h4" />
-                    </svg>
-                  </button>
+                    class="block max-w-full truncate text-left"
+                    :title="kb.name"
+                    :aria-label="`进入知识库 ${kb.name}${kb.kb_type === 'storage' ? '，仅存储' : ''}`"
+                    @click.stop="navigateToKb(kb.id)"
+                  >{{ kb.name }}</button>
+                </h3>
+                <div class="flex items-center shrink-0" @click.stop>
+                  <template v-if="kb.kb_type !== 'storage'">
+                    <IconButton :icon="Network" class="compact" label="打开知识图谱" @click="openKbGraph(kb)" />
+                    <IconButton :icon="BookOpen" class="compact" label="打开知识库 Wiki" @click="openKbWiki(kb)" />
+                  </template>
                   <details
                     v-if="
                       kb.current_user_permission === 'admin' ||
@@ -1071,7 +970,7 @@ onBeforeUnmount(() => {
                     class="kb-card-menu"
                     @keydown.esc.stop="dismissKbMenu"
                   >
-                    <summary :aria-label="`${kb.name} 更多管理操作`" title="更多操作">•••</summary>
+                    <summary :aria-label="`${kb.name} 更多管理操作`" title="更多操作"><Ellipsis :size="17" aria-hidden="true" /></summary>
                     <div class="kb-card-menu-items" role="menu">
                       <button
                         v-if="kb.current_user_permission === 'admin'"
@@ -1079,6 +978,7 @@ onBeforeUnmount(() => {
                         role="menuitem"
                         @click="(e) => handleTogglePublic(e, kb)"
                       >
+                        <component :is="kb.is_public ? Lock : Globe" :size="16" aria-hidden="true" />
                         <span>{{ kb.is_public ? '设为私有' : '设为公开' }}</span>
                       </button>
                       <button
@@ -1092,7 +992,7 @@ onBeforeUnmount(() => {
                           }
                         "
                       >
-                        <span>权限管理</span>
+                        <Users :size="16" aria-hidden="true" /> 权限管理
                       </button>
                       <div v-if="kb.kb_type !== 'storage'" class="kb-priority-row">
                         <span>解析优先级</span>
@@ -1114,7 +1014,7 @@ onBeforeUnmount(() => {
                         :disabled="childKbReparseLoading[kb.id]"
                         @click="(e) => handleReparseChildKb(e, kb)"
                       >
-                        <span>{{ childKbReparseLoading[kb.id] ? '重新解析中...' : '重新解析' }}</span>
+                        <RefreshCw :size="16" :class="{ 'animate-spin': childKbReparseLoading[kb.id] }" aria-hidden="true" /> 重新解析
                       </button>
                       <button
                         v-if="kb.current_user_permission === 'admin'"
@@ -1123,58 +1023,22 @@ onBeforeUnmount(() => {
                         class="danger-item"
                         @click="(e) => handleDeleteKb(e, kb)"
                       >
-                        <span>删除知识库</span>
+                        <Trash2 :size="16" aria-hidden="true" /> 删除
                       </button>
                     </div>
                   </details>
                 </div>
               </div>
-              <div>
-                <h3 class="truncate" :title="kb.name">{{ kb.name }}</h3>
-                <p class="kb-description truncate" :title="kb.description">
-                  {{ kb.description || '暂无描述' }}
-                </p>
-              </div>
-
               <div class="kb-meta tabular-nums">
-                <div class="flex items-center gap-3">
-                  <span>{{ kb.children_kb_count || 0 }} 个子库</span>
-                  <span>{{ kb.file_count || 0 }} 个文件</span>
-                </div>
-                <div class="flex items-center gap-1.5">
-                  <span
-                    class="px-1.5 py-0.5 text-[11px] rounded-full border"
-                    :class="
-                      kb.is_public
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : 'bg-slate-50 text-slate-500 border-slate-200'
-                    "
-                  >
-                    {{ kb.is_public ? '公开' : '私有' }}
-                  </span>
-                  <span
-                    v-if="kb.current_user_permission"
-                    class="px-1.5 py-0.5 text-[11px] rounded-full border"
-                    :class="{
-                      'bg-purple-50 text-purple-600 border-purple-200':
-                        kb.current_user_permission === 'admin',
-                      'bg-blue-50 text-blue-600 border-blue-200':
-                        kb.current_user_permission === 'editor',
-                      'bg-slate-50 text-slate-500 border-slate-200':
-                        kb.current_user_permission === 'viewer',
-                    }"
-                  >
-                    {{
-                      kb.current_user_permission === 'admin'
-                        ? '管理员'
-                        : kb.current_user_permission === 'editor'
-                          ? '可写'
-                          : '只读'
-                    }}
-                  </span>
-                </div>
+                <IconLabel :icon="Folder" label="子知识库">{{ kb.children_kb_count || 0 }}</IconLabel>
+                <IconLabel :icon="FileText" label="文件">{{ kb.file_count || 0 }}</IconLabel>
+                <IconLabel :icon="kb.is_public ? Globe : Lock" :label="kb.is_public ? '公开' : '私有'" class="ml-auto" />
+                <IconLabel
+                  v-if="permissions[kb.current_user_permission]"
+                  v-bind="permissions[kb.current_user_permission]"
+                />
               </div>
-            </div>
+            </article>
           </div>
         </section>
 
@@ -1184,7 +1048,7 @@ onBeforeUnmount(() => {
             class="file-heading"
           >
             <h2 class="library-section-title">
-              {{ currentKb?.id == null ? '待归类文件' : '文件列表' }} <span>{{ totalFiles }}</span>
+              {{ currentKb?.id == null ? '待归类文件' : '文件' }} <span>{{ totalFiles }}</span>
             </h2>
             <div
               v-if="currentKb?.id !== null"
@@ -1193,7 +1057,7 @@ onBeforeUnmount(() => {
               <input
                 v-model="fileFilterName"
                 type="text"
-                placeholder="文件名搜索"
+                placeholder="文件名"
                 aria-label="文件名搜索"
                 class="min-w-0 flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 sm:w-40 sm:flex-none"
                 @keyup.enter="applyFileFilters"
@@ -1201,37 +1065,20 @@ onBeforeUnmount(() => {
               <input
                 v-model="fileFilterTag"
                 type="text"
-                placeholder="标签筛选"
+                placeholder="标签"
                 aria-label="标签筛选"
                 class="min-w-0 flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 sm:w-32 sm:flex-none"
                 @keyup.enter="applyFileFilters"
               />
-              <button
-                type="button"
-                class="secondary-button button-sm"
-                @click="applyFileFilters"
-              >
-                筛选
-              </button>
+              <IconButton :icon="Search" label="筛选文件" class="secondary-button" @click="applyFileFilters" />
             </div>
           </div>
 
           <div v-if="selectedFileIds.length" class="batch-toolbar m-3">
-            <span class="tabular-nums">已选择 {{ selectedFileIds.length }} 个文件</span>
-            <button type="button" :disabled="batchBusy" @click="batchMoveOpen = true">
-              批量移动
-            </button>
-            <button
-              type="button"
-              class="text-red-600"
-              :disabled="batchBusy"
-              @click="handleBatchDeleteFiles"
-            >
-              {{ batchBusy ? '处理中...' : '批量删除' }}
-            </button>
-            <button type="button" :disabled="batchBusy" @click="selectedFileIds = []">
-              取消选择
-            </button>
+            <IconLabel :icon="CheckCheck" label="已选文件" class="tabular-nums">{{ selectedFileIds.length }}</IconLabel>
+            <IconButton :icon="FolderInput" label="批量移动" :disabled="batchBusy" @click="batchMoveOpen = true" />
+            <IconButton :icon="Trash2" class="danger" label="批量删除" :disabled="batchBusy" @click="handleBatchDeleteFiles" />
+            <IconButton :icon="X" label="取消选择" :disabled="batchBusy" @click="selectedFileIds = []" />
           </div>
 
           <div v-if="files.length" class="file-table-head">
@@ -1253,7 +1100,7 @@ onBeforeUnmount(() => {
 
           <div class="file-list">
             <p v-if="!files.length" class="empty-state">
-              没有符合条件的文件，请调整文件名或标签后重试。
+              {{ filtering ? '无匹配文件' : '暂无文件' }}
             </p>
             <FileCard
               v-for="file in files"
@@ -1279,20 +1126,8 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <div
-          ref="listSentinel"
-          class="flex min-h-14 items-center justify-center text-xs text-slate-400"
-        >
-          <span v-if="loadingMore">正在加载更多内容...</span>
-          <button
-            v-else-if="hasMoreContent"
-            type="button"
-            class="plain-button"
-            @click="loadMoreContent"
-          >
-            加载更多
-          </button>
-          <span v-else>已加载全部内容</span>
+        <div v-if="hasMoreContent || loadingMore" ref="listSentinel" class="mt-3 text-center">
+          <IconButton :icon="ChevronDown" label="加载更多" :busy="loadingMore" :disabled="loadingMore" @click="loadMoreContent" />
         </div>
       </div>
 
@@ -1332,12 +1167,14 @@ onBeforeUnmount(() => {
 
       <KnowledgeBaseSelector
         :show="Boolean(activeFileMove)"
+        :selected-id="currentKb?.id"
         @close="activeFileMove = null"
         @select="handleMoveFileToKb"
       />
 
       <KnowledgeBaseSelector
         :show="batchMoveOpen"
+        :selected-id="currentKb?.id"
         @close="batchMoveOpen = false"
         @select="handleBatchMoveToKb"
       />

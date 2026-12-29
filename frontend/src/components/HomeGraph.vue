@@ -113,9 +113,7 @@ const preview = computed(() => {
         </text>
       </g>
     </GraphScene>
-    <figcaption>
-      <span v-if="!data">{{ status }} · 示例图谱 · </span>点击节点，围绕主题提问
-    </figcaption>
+    <figcaption v-if="!data" :title="status">示例图谱<span class="sr-only">，{{ status }}</span></figcaption>
   </figure>
 </template>
 

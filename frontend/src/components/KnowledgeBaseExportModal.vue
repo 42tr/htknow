@@ -1,4 +1,6 @@
 <script setup>
+import { Download, LoaderCircle, RefreshCw, X } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import { computed, ref, watch } from 'vue'
 import { api } from '../api'
 import BaseModal from './BaseModal.vue'
@@ -72,7 +74,6 @@ watch(
   <BaseModal
     :show="show"
     title="导出知识库"
-    subtitle="从目录树中选择需要导出的知识库"
     size="xl"
     :close-disabled="exporting"
     @close="emit('close')"
@@ -81,10 +82,10 @@ watch(
       <div class="min-h-0 border-b border-slate-200 p-5 lg:border-b-0 lg:border-r sm:p-6">
         <div class="mb-4 flex items-center justify-between gap-3">
           <p class="text-xs font-semibold tracking-wide text-slate-500">知识库目录</p>
-          <button type="button" class="plain-button text-xs" @click="loadTree">刷新目录</button>
+          <IconButton :icon="RefreshCw" label="刷新目录" class="compact" @click="loadTree" />
         </div>
         <div v-if="loading" class="flex h-48 items-center justify-center text-sm text-slate-400">
-          正在加载目录...
+          <LoaderCircle class="animate-spin" aria-label="加载目录" />
         </div>
         <p v-else-if="error && tree.length === 0" class="inline-error">{{ error }}</p>
         <div v-else class="max-h-[320px] space-y-1 overflow-y-auto pr-2 lg:max-h-[420px]">
@@ -102,46 +103,25 @@ watch(
       </div>
 
       <aside class="min-h-0 bg-slate-50/60 p-5 sm:p-6">
-        <p class="text-xs font-semibold tracking-wide text-slate-500">导出选项</p>
-        <div class="mt-4 rounded-xl border border-slate-200 bg-white p-4">
-          <div class="flex items-start gap-3">
-            <input
-              id="include-children"
-              v-model="includeChildren"
-              type="checkbox"
-              class="mt-0.5 h-4 w-4 rounded border-slate-300"
-            />
-            <label for="include-children" class="cursor-pointer text-sm text-slate-700">
-              <span class="font-medium">包含子知识库</span>
-              <span class="mt-1 block text-xs leading-5 text-slate-400">
-                导出所选知识库下的全部层级内容
-              </span>
-            </label>
-          </div>
+        <label class="flex items-center gap-2 text-sm text-slate-700">
+          <input v-model="includeChildren" type="checkbox" class="h-4 w-4 rounded border-slate-300" />
+          包含子知识库
+        </label>
+        <div class="mt-4 flex items-center gap-2 text-sm">
+          <span class="font-semibold text-slate-800 mr-auto">已选 {{ selectedCount }}</span>
+          <IconButton v-if="selectedCount" :icon="X" label="清空选择" :disabled="exporting" @click="clearSelection" />
+          <IconButton
+            :icon="Download"
+            class="primary-button"
+            :label="`导出 ${selectedCount} 个知识库`"
+            :disabled="!selectedCount || exporting"
+            :busy="exporting"
+            @click="handleExport"
+          />
         </div>
-        <div class="mt-4 flex items-center justify-between text-sm">
-          <span class="text-slate-500">已选择</span>
-          <span class="font-semibold text-slate-800">{{ selectedCount }} 个知识库</span>
-        </div>
-        <p v-if="selectedCount" class="mt-2 line-clamp-2 text-xs leading-5 text-slate-500">
+        <p v-if="selectedCount" class="mt-2 line-clamp-2 text-xs text-slate-500">
           {{ selectedNames.join('、') }}
         </p>
-        <button
-          type="button"
-          class="primary-button mt-5 w-full"
-          :disabled="selectedCount === 0 || exporting"
-          @click="handleExport"
-        >
-          {{ exporting ? '导出中...' : `导出 ${selectedCount} 个知识库` }}
-        </button>
-        <button
-          v-if="selectedCount"
-          type="button"
-          class="plain-button mt-2 w-full text-xs"
-          @click="clearSelection"
-        >
-          清空选择
-        </button>
         <p v-if="error && tree.length" role="alert" class="inline-error mt-4">{{ error }}</p>
       </aside>
     </div>

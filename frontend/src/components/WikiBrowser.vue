@@ -5,6 +5,8 @@ import DOMPurify from 'dompurify'
 import { api } from '../api.js'
 import { vDialog } from '../dialog'
 import { confirmDialog } from '../feedback'
+import { Archive, ArchiveRestore, ArrowLeft, Check, Code, Columns2, Eye, History, Link, Maximize, Minimize, Pencil, Plus, RefreshCw, Search, Settings, Stethoscope, Trash2, X } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import WikiRevisionDrawer from './WikiRevisionDrawer.vue'
 
 const props = defineProps({
@@ -82,7 +84,6 @@ const intro = computed(() => indexData.value?.intro || '')
 const pendingTasks = computed(() => status.value?.pending_tasks || 0)
 const building = computed(() => pendingTasks.value > 0 || (status.value?.builds?.running || 0) > 0)
 const enabled = computed(() => Boolean(status.value?.enabled))
-const hasPages = computed(() => groups.value.some((group) => group.items?.length))
 const activeSearch = computed(() => searchQuery.value.trim().length > 0)
 const isIndexPage = computed(() => detail.value?.page?.slug === INDEX_SLUG)
 const isArchived = computed(() => detail.value?.page?.status === 'archived')
@@ -418,7 +419,7 @@ const changeStatus = async (status) => {
   error.value = ''
   try {
     detail.value = await api.updateWikiPage({ kb_id: props.kbId, slug: currentSlug.value, status })
-    flash(status === 'archived' ? '已归档：退出目录与搜索，可在「已归档」中恢复' : '已恢复发布')
+    flash(status === 'archived' ? '已归档' : '已恢复发布')
     await Promise.all([loadIndex(), loadStatus()])
     if (archivedOnly.value) await loadArchived()
   } catch (e) {
@@ -431,7 +432,7 @@ const removePage = async () => {
   const title = detail.value.page.title || currentSlug.value
   const confirmed = await confirmDialog({
     title: '删除 Wiki 页面',
-    message: `删除「${title}」后历史版本会一并清除。如果只是不想让它出现在目录里，建议使用归档。`,
+    message: `删除「${title}」后历史版本会一并清除。`,
     confirmText: '删除',
     danger: true,
   })
@@ -602,36 +603,32 @@ onBeforeUnmount(() => {
         <div class="panel-heading">
           <div>
             <h2>{{ title }}</h2>
-            <p>{{ subtitle || '由文档自动生成的知识库条目与交叉链接。' }}</p>
+            <p v-if="subtitle">{{ subtitle }}</p>
           </div>
           <div class="wiki-heading-actions">
             <span v-if="statusText" class="wiki-badge" :class="{ busy: building }">{{ statusText }}</span>
-            <button v-if="canEdit" type="button" class="plain-button" :aria-expanded="showCreate" @click="showCreate = !showCreate; showLint = false">
-              {{ showCreate ? '收起新建' : '新建条目' }}
-            </button>
-            <button type="button" class="plain-button" :aria-expanded="showLint" @click="toggleLint">
-              {{ showLint ? '收起体检' : '体检' }}
-            </button>
-            <button type="button" class="plain-button" :aria-expanded="showSettings" @click="showSettings = !showSettings">
-              {{ showSettings ? '收起设置' : '设置' }}
-            </button>
-            <button
-              type="button"
-              class="plain-button"
-              :title="fullscreen ? '退出全屏' : '全屏阅读'"
-              :aria-label="fullscreen ? '退出全屏' : '全屏阅读'"
+            <IconButton
+              v-if="canEdit"
+              :icon="Plus"
+              label="新建条目"
+              :aria-expanded="showCreate"
+              @click="showCreate = !showCreate; showLint = false"
+            />
+            <IconButton :icon="Stethoscope" label="Wiki 体检" :aria-expanded="showLint" @click="toggleLint" />
+            <IconButton :icon="Settings" label="设置" :aria-expanded="showSettings" @click="showSettings = !showSettings" />
+            <IconButton
+              :icon="fullscreen ? Minimize : Maximize"
+              :label="fullscreen ? '退出全屏' : '全屏阅读'"
               @click="fullscreen = !fullscreen"
-            >
-              {{ fullscreen ? '退出全屏' : '全屏' }}
-            </button>
-            <button type="button" class="plain-button" aria-label="关闭 Wiki" @click="requestClose">✕</button>
+            />
+            <IconButton :icon="X" label="关闭 Wiki" @click="requestClose" />
           </div>
         </div>
 
         <div v-if="showSettings" class="wiki-settings">
           <label class="wiki-setting">
             <input v-model="draft.enabled" type="checkbox" :disabled="!canEdit" />
-            <span>为本知识库生成 Wiki</span>
+            <span>自动生成 Wiki</span>
           </label>
           <label class="wiki-setting">
             <span>粒度</span>
@@ -644,14 +641,10 @@ onBeforeUnmount(() => {
             <input v-model.number="draft.max_pages_per_ingest" type="number" min="0" max="200" :disabled="!canEdit" />
           </label>
           <div class="wiki-setting-actions">
-            <span v-if="config && !config.llm_available" class="wiki-warn">未配置 LLM，无法生成内容</span>
-            <span v-if="!canEdit" class="wiki-warn">需要编辑权限才能修改</span>
-            <button class="secondary-button" :disabled="!canEdit || savingConfig" @click="saveConfig">
-              {{ savingConfig ? '保存中…' : '保存' }}
-            </button>
-            <button class="secondary-button" :disabled="!canEdit || rebuilding || !enabled" @click="rebuild">
-              {{ rebuilding ? '入队中…' : '重建全库' }}
-            </button>
+            <span v-if="config && !config.llm_available" class="wiki-warn">未配置 LLM</span>
+            <span v-if="!canEdit" class="wiki-warn">只读</span>
+            <IconButton :icon="Check" label="保存设置" class="primary-button" :disabled="!canEdit || savingConfig" :busy="savingConfig" @click="saveConfig" />
+            <IconButton :icon="RefreshCw" label="重建全库 Wiki" class="secondary-button" :disabled="!canEdit || rebuilding || !enabled" :busy="rebuilding" @click="rebuild" />
           </div>
         </div>
 
@@ -668,12 +661,13 @@ onBeforeUnmount(() => {
                 aria-label="搜索 Wiki 条目"
                 @keyup.enter="runSearch"
               />
-              <button class="secondary-button" :disabled="searching" @click="runSearch">搜索</button>
-            </div>
-            <div class="wiki-sidebar-tools">
-              <button class="plain-button" :class="{ active: archivedOnly }" @click="toggleArchived">
-                {{ archivedOnly ? '返回目录' : '已归档' }}
-              </button>
+              <IconButton :icon="Search" label="搜索" class="secondary-button" :disabled="searching" :busy="searching" @click="runSearch" />
+              <IconButton
+                :icon="archivedOnly ? ArrowLeft : Archive"
+                :label="archivedOnly ? '返回目录' : '已归档'"
+                :aria-pressed="archivedOnly"
+                @click="toggleArchived"
+              />
             </div>
 
             <ul v-if="activeSearch && searchResults" class="wiki-tree">
@@ -684,18 +678,17 @@ onBeforeUnmount(() => {
                 </button>
                 <p v-if="item.summary" class="wiki-tree-summary">{{ item.summary }}</p>
               </li>
-              <li v-if="!searchResults.length" class="wiki-empty-line">没有匹配的条目</li>
+              <li v-if="!searchResults.length" class="wiki-empty-line">无匹配条目</li>
             </ul>
 
             <ul v-else-if="archivedOnly" class="wiki-tree">
               <li v-for="item in archivedPages" :key="item.slug">
                 <button class="wiki-tree-item" :class="{ active: item.slug === currentSlug }" @click="openPage(item.slug)">
                   <span class="wiki-tree-title">{{ item.title }}</span>
-                  <span class="wiki-tree-type">已归档</span>
                 </button>
               </li>
               <li v-if="loadingArchived" class="wiki-empty-line">正在加载归档页面…</li>
-              <li v-else-if="!archivedPages.length" class="wiki-empty-line">没有归档页面。</li>
+              <li v-else-if="!archivedPages.length" class="wiki-empty-line">暂无归档</li>
             </ul>
 
             <template v-else>
@@ -715,7 +708,6 @@ onBeforeUnmount(() => {
                 </ul>
               </div>
               <p v-if="loadingIndex" class="wiki-empty-line">正在加载目录…</p>
-              <p v-else-if="!hasPages" class="wiki-empty-line">暂无 Wiki 条目</p>
             </template>
           </aside>
 
@@ -724,16 +716,12 @@ onBeforeUnmount(() => {
               <div class="wiki-panel-head">
                 <h3>体检结果</h3>
                 <div class="wiki-panel-actions">
-                  <button class="secondary-button" :disabled="lintLoading" @click="loadLint">
-                    {{ lintLoading ? '检查中…' : '重新检查' }}
-                  </button>
-                  <button class="secondary-button" :disabled="relinking || !canEdit" @click="rebuildLinks">
-                    {{ relinking ? '收敛中…' : '重建交叉链接' }}
-                  </button>
+                  <IconButton :icon="RefreshCw" label="重新检查" :disabled="lintLoading" :busy="lintLoading" @click="loadLint" />
+                  <IconButton :icon="Link" label="重建交叉链接" :disabled="relinking || !canEdit" :busy="relinking" @click="rebuildLinks" />
                 </div>
               </div>
               <p v-if="lint" class="wiki-lint-summary">
-                扫描 {{ lint.scanned }} 个页面，发现 {{ lint.issue_count }} 个问题
+                {{ lint.scanned }} 页 · {{ lint.issue_count }} 个问题
                 <template v-if="lint.truncated">（仅列出前 {{ lintIssues.length }} 条）</template>
                 <span v-for="kind in lintKinds" :key="kind.kind" class="wiki-chip">
                   {{ issueLabel(kind.kind) }} {{ kind.count }}
@@ -746,10 +734,6 @@ onBeforeUnmount(() => {
                   <span class="wiki-lint-message">{{ issue.message }}</span>
                 </li>
               </ul>
-              <p v-else-if="lint && !lintLoading" class="wiki-empty-line">没有发现问题。</p>
-              <p class="wiki-lint-hint">
-                体检只报告问题、不自动改写内容；「重建交叉链接」是唯一可确定性修复的动作，其余请在页面上手工编辑。
-              </p>
             </section>
 
             <section v-else-if="showCreate" class="wiki-panel">
@@ -767,16 +751,15 @@ onBeforeUnmount(() => {
                 </label>
                 <label class="wiki-field">
                   <span>摘要</span>
-                  <input v-model="createForm.summary" type="text" maxlength="2000" placeholder="一句话说明，出现在目录与搜索结果里" />
+                  <input v-model="createForm.summary" type="text" maxlength="2000" />
                 </label>
                 <label class="wiki-field">
-                  <span>正文（Markdown，内链写作 [[slug|显示名]]）</span>
+                  <span title="Markdown · [[slug|显示名]]">正文</span>
                   <textarea v-model="createForm.content" rows="12"></textarea>
                 </label>
                 <div class="wiki-edit-actions">
-                  <span class="wiki-warn">slug 由标题自动生成；手工条目不会被自动生成覆盖。</span>
-                  <button type="button" class="secondary-button" @click="showCreate = false">取消</button>
-                  <button type="submit" class="secondary-button" :disabled="creating">{{ creating ? '创建中…' : '创建' }}</button>
+                  <IconButton :icon="X" label="取消" :disabled="creating" @click="showCreate = false" />
+                  <IconButton :icon="Check" type="submit" label="创建" class="primary-button" :disabled="creating" :busy="creating" />
                 </div>
               </form>
             </section>
@@ -790,7 +773,7 @@ onBeforeUnmount(() => {
                   <p class="wiki-page-meta">
                     <span>{{ detail.page.page_type }}</span>
                     <span>v{{ detail.page.version }}</span>
-                    <span>更新于 {{ new Date(detail.page.updated_at * 1000).toLocaleString('zh-CN') }}</span>
+                    <span title="更新时间">{{ new Date(detail.page.updated_at * 1000).toLocaleString('zh-CN') }}</span>
                     <span v-if="editSourceLabel">{{ editSourceLabel }}</span>
                     <span v-if="isArchived" class="wiki-badge">已归档</span>
                     <span v-if="detail.page.aliases?.length">别名：{{ detail.page.aliases.join('、') }}</span>
@@ -800,14 +783,13 @@ onBeforeUnmount(() => {
               </header>
 
               <div class="wiki-page-actions">
-                <button class="plain-button" @click="showRevisions = true">历史版本</button>
+                <IconButton :icon="History" label="历史版本" @click="showRevisions = true" />
                 <template v-if="canEditPage">
-                  <button v-if="!editing" class="plain-button" @click="startEdit">编辑</button>
-                  <button v-if="isArchived" class="plain-button" @click="changeStatus('published')">恢复发布</button>
-                  <button v-else class="plain-button" @click="changeStatus('archived')">归档</button>
-                  <button class="plain-button danger" @click="removePage">删除</button>
+                  <IconButton v-if="!editing" :icon="Pencil" label="编辑" @click="startEdit" />
+                  <IconButton v-if="isArchived" :icon="ArchiveRestore" label="恢复发布" @click="changeStatus('published')" />
+                  <IconButton v-else :icon="Archive" label="归档" @click="changeStatus('archived')" />
+                  <IconButton :icon="Trash2" class="danger" label="删除" @click="removePage" />
                 </template>
-                <span v-else-if="isIndexPage" class="wiki-lint-hint">索引页由系统维护，不可手工编辑。</span>
               </div>
 
               <form v-if="editing" class="wiki-edit" @submit.prevent="saveEdit">
@@ -817,19 +799,19 @@ onBeforeUnmount(() => {
                 </label>
                 <label class="wiki-field">
                   <span>摘要</span>
-                  <input v-model="editForm.summary" type="text" maxlength="2000" placeholder="一句话说明，出现在目录与搜索结果里" />
+                  <input v-model="editForm.summary" type="text" maxlength="2000" />
                 </label>
                 <label class="wiki-field">
                   <span>别名</span>
-                  <input v-model="editForm.aliases" type="text" placeholder="用顿号或逗号分隔，用于交叉链接匹配" />
+                  <input v-model="editForm.aliases" type="text" title="用顿号或逗号分隔" />
                 </label>
                 <div class="wiki-field">
                   <div class="flex items-center justify-between gap-2">
-                    <span>正文（Markdown，内链写作 [[slug|显示名]]）</span>
+                    <span title="Markdown · [[slug|显示名]]">正文</span>
                     <div class="wiki-edit-mode-bar" role="group" aria-label="编辑模式">
-                      <button type="button" :class="{ active: editMode === 'edit' }" @click="editMode = 'edit'">源码</button>
-                      <button type="button" :class="{ active: editMode === 'split' }" @click="editMode = 'split'">分栏预览</button>
-                      <button type="button" :class="{ active: editMode === 'preview' }" @click="editMode = 'preview'">仅预览</button>
+                      <IconButton :icon="Code" class="compact" label="源码" :aria-pressed="editMode === 'edit'" @click="editMode = 'edit'" />
+                      <IconButton :icon="Columns2" class="compact" label="分栏预览" :aria-pressed="editMode === 'split'" @click="editMode = 'split'" />
+                      <IconButton :icon="Eye" class="compact" label="仅预览" :aria-pressed="editMode === 'preview'" @click="editMode = 'preview'" />
                     </div>
                   </div>
                   <div :class="{ 'wiki-edit-split': editMode === 'split' }">
@@ -847,11 +829,8 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
                 <div class="wiki-edit-actions">
-                  <span class="wiki-warn">保存前会自动留下版本快照，可随时回滚；自动生成的内容不会再覆盖人工编辑。</span>
-                  <button type="button" class="secondary-button" :disabled="savingEdit" @click="cancelEdit">取消</button>
-                  <button type="submit" class="primary-button" :disabled="savingEdit">
-                    {{ savingEdit ? '保存中…' : '保存' }}
-                  </button>
+                  <IconButton :icon="X" label="取消" :disabled="savingEdit" @click="cancelEdit" />
+                  <IconButton :icon="Check" type="submit" label="保存" class="primary-button" :busy="savingEdit" :disabled="savingEdit" />
                 </div>
               </form>
 
@@ -894,23 +873,21 @@ onBeforeUnmount(() => {
               </section>
 
               <section v-if="detail.sources?.length" class="wiki-sources">
-                <h4>来源（{{ detail.sources.length }} 个文件 · {{ detail.slices?.length || 0 }} 处证据）</h4>
+                <h4>来源 · {{ detail.sources.length }}</h4>
                 <div v-for="source in detail.sources" :key="source.file_id" class="wiki-source">
                   <button class="wiki-source-name" :title="source.filename" @click="locateFile(source)">
                     {{ source.filename }}
                   </button>
                   <div v-if="slicesOf(source.file_id).length" class="wiki-chips">
                     <button v-for="slice in slicesOf(source.file_id)" :key="slice.slice_id" @click="openSlice(slice, source)">
-                      原文 #{{ slice.slice_id }}
+                      #{{ slice.slice_id }}
                     </button>
                   </div>
                 </div>
               </section>
             </template>
             <div v-else-if="!error && !loadingIndex" class="wiki-empty">
-              <h3>还没有内容</h3>
-              <p v-if="canEdit">点击「新建条目」开始编写，或在「设置」中开启 Wiki 自动生成。</p>
-              <p v-else>知识库发布 Wiki 条目后，就能在这里阅读。</p>
+              <h3>暂无 Wiki 条目</h3>
             </div>
             </template>
           </div>

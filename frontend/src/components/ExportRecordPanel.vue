@@ -1,4 +1,6 @@
 <script setup>
+import { ChevronDown, ChevronUp, Download, Trash2 } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import { ref } from 'vue'
 import { api } from '../api.js'
 import { confirmDialog, toast } from '../feedback'
@@ -65,38 +67,11 @@ const downloadExport = async (record) => {
         :aria-expanded="expanded"
         @click="expanded = !expanded"
       >
-        <svg class="w-5 h-5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-        </svg>
+        <component :is="expanded ? ChevronUp : ChevronDown" :size="16" aria-hidden="true" />
         <span class="font-medium text-slate-700">导出记录</span>
         <span class="text-xs text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">{{ records.length }}</span>
       </button>
-      <div class="flex items-center gap-2">
-        <button
-          v-if="records.length > 0"
-          type="button"
-          class="text-xs text-slate-400 hover:text-red-500 px-2 py-1 rounded transition-colors"
-          @click="handleClear"
-        >
-          清空
-        </button>
-        <button
-          type="button"
-          class="p-1 text-slate-400 hover:text-slate-600 rounded"
-          :aria-label="expanded ? '收起导出记录' : '展开导出记录'"
-          @click="expanded = !expanded"
-        >
-          <svg
-            class="w-5 h-5 transition-transform duration-200"
-            :class="expanded ? 'rotate-180' : ''"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-          </svg>
-        </button>
-      </div>
+      <IconButton v-if="records.length" :icon="Trash2" class="compact danger" label="清空导出记录" @click="handleClear" />
     </div>
 
     <div v-if="expanded" class="border-t border-slate-100">
@@ -126,17 +101,7 @@ const downloadExport = async (record) => {
                 <span v-if="record.tantivyDocCount">{{ formatSize(record.tantivyDocCount) }} 索引</span>
               </div>
             </div>
-            <button
-              type="button"
-              class="shrink-0 p-1.5 text-slate-400 hover:text-blue-500 hover:bg-blue-50 rounded-lg transition-colors"
-              title="下载导出文件"
-              aria-label="下载导出文件"
-              @click="downloadExport(record)"
-            >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14" />
-              </svg>
-            </button>
+            <IconButton :icon="Download" label="下载导出文件" @click="downloadExport(record)" />
           </div>
         </div>
       </div>

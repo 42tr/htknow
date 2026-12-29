@@ -2,6 +2,9 @@
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { api } from '../api'
 import { fileStatusText } from '../fileStatus'
+import { parseFileTags } from '../fileTags'
+import { AlignLeft, ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Info, LoaderCircle, LocateFixed, Network, Pencil, RefreshCw, X } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import GraphVisualization from './GraphVisualization.vue'
 import FileSlices from './FileSlices.vue'
 const props = defineProps({
@@ -14,6 +17,12 @@ const props = defineProps({
 })
 const emit = defineEmits(['close', 'previous', 'next'])
 const tab = ref('preview')
+const tabs = [
+  { id: 'preview', label: '原文', icon: FileText },
+  { id: 'content', label: '内容段落', icon: AlignLeft },
+  { id: 'graph', label: '关联知识', icon: Network },
+  { id: 'info', label: '文件信息', icon: Info },
+]
 const slices = ref([])
 const selected = ref(null)
 const loading = ref(false)
@@ -21,6 +30,7 @@ const error = ref('')
 const blobUrl = ref('')
 const editing = ref(false)
 let request = 0
+const fileTags = computed(() => parseFileTags(props.file.tags))
 const filename = computed(() => props.file.filename || '未命名文件')
 const office = computed(() =>
   /\.(pdf|docx?|pptx?|xlsx?)$/i.test(filename.value),
@@ -93,48 +103,40 @@ onBeforeUnmount(() => {
   <aside class="file-detail" aria-label="文件详情">
     <div class="panel-heading">
       <div>
-        <span class="eyebrow">文件详情</span>
         <h2 :title="filename">{{ filename }}</h2>
       </div>
       <div class="detail-navigation">
         <span v-if="total">{{ position }} / {{ total }}</span>
-        <button v-if="total" class="plain-button" :disabled="!hasPrevious" @click="emit('previous')" aria-label="上一条结果">‹</button>
-        <button v-if="total" class="plain-button" :disabled="!hasNext" @click="emit('next')" aria-label="下一条结果">›</button>
-        <button class="plain-button" @click="emit('close')" aria-label="关闭文件详情">✕</button>
+        <IconButton v-if="total" :icon="ChevronLeft" label="上一条结果" :disabled="!hasPrevious" @click="emit('previous')" />
+        <IconButton v-if="total" :icon="ChevronRight" label="下一条结果" :disabled="!hasNext" @click="emit('next')" />
+        <IconButton :icon="X" label="关闭文件详情" @click="emit('close')" />
       </div>
     </div>
-    <div class="view-tabs detail-tabs">
-      <button
-        v-for="item in [
-          { id: 'preview', name: '原文' },
-          { id: 'content', name: '内容段落' },
-          { id: 'graph', name: '关联知识' },
-          { id: 'info', name: '文件信息' },
-        ]"
+    <div class="detail-tabs" role="group" aria-label="文件视图">
+      <IconButton
+        v-for="item in tabs"
         :key="item.id"
-        :class="{ active: tab === item.id }"
+        :icon="item.icon"
+        :label="item.label"
+        :aria-pressed="tab === item.id"
         @click="tab = item.id"
-      >
-        {{ item.name }}
-      </button>
+      />
     </div>
     <div v-if="error" role="alert" class="inline-error">
-      {{ error }} <button @click="load">重试</button>
+      {{ error }} <IconButton :icon="RefreshCw" label="重试" @click="load" />
     </div>
-    <div v-if="loading" class="empty-state" role="status">正在加载文档…</div>
+    <div v-if="loading" class="empty-state" role="status" aria-label="加载文档">
+      <LoaderCircle class="mx-auto animate-spin" aria-hidden="true" />
+    </div>
     <template v-else-if="tab === 'preview'">
       <div class="preview-toolbar">
         <select v-if="slices.length" v-model="selected" aria-label="定位段落">
-          <option
-            v-for="(slice, index) in slices"
-            :key="slice.id"
-            :value="slice.id"
-          >
-            段落 {{ index + 1 }}
-          </option></select
-        ><a v-if="viewer" :href="viewer" target="_blank" rel="noopener"
-          >独立窗口打开 ↗</a
-        ><button @click="download">下载</button>
+          <option v-for="(slice, index) in slices" :key="slice.id" :value="slice.id">段落 {{ index + 1 }}</option>
+        </select>
+        <a v-if="viewer" class="icon-button" :href="viewer" target="_blank" rel="noopener" title="独立窗口打开" aria-label="独立窗口打开">
+          <ExternalLink aria-hidden="true" />
+        </a>
+        <IconButton :icon="Download" label="下载" @click="download" />
       </div>
       <iframe
         v-if="viewer"
@@ -150,46 +152,43 @@ onBeforeUnmount(() => {
         class="document-image"
       />
       <div v-else class="empty-state">
-        <h3>暂不支持原文预览</h3>
-        <p>可查看已解析的内容段落，或下载原文件。</p>
-        <button class="secondary-button" @click="tab = 'content'">
-          查看内容段落
-        </button>
+        <h3>暂无预览</h3>
+        <IconButton v-if="slices.length" :icon="AlignLeft" class="secondary-button" label="查看内容段落" @click="tab = 'content'" />
       </div>
     </template>
     <div v-else-if="tab === 'content'" class="detail-content">
-      <div class="preview-toolbar">
-        <span>{{ slices.length }} 个段落</span
-        ><button v-if="slices.length" @click="editing = true">编辑段落</button>
+      <div v-if="slices.length" class="preview-toolbar">
+        <span>{{ slices.length }} 段</span>
+        <IconButton :icon="Pencil" class="ml-auto" label="编辑段落" @click="editing = true" />
       </div>
-      <div v-if="!slices.length" class="empty-state">
-        暂无解析内容，请查看文件处理状态。
-      </div>
+      <div v-else class="empty-state">暂无段落</div>
       <article
         v-for="(slice, index) in slices"
         :key="slice.id"
         class="slice-entry"
       >
         <button
-          @click="
-            () => {
-              selected = slice.id
-              tab = 'preview'
-            }
-          "
+          class="inline-flex items-center gap-1"
+          :aria-label="`定位段落 ${index + 1}`"
+          title="定位原文"
+          @click="selected = slice.id; tab = 'preview'"
         >
-          段落 {{ index + 1 }} <span v-if="office">· 定位原文 ↗</span>
+          #{{ index + 1 }} <LocateFixed v-if="office" :size="15" aria-hidden="true" />
         </button>
         <p>{{ slice.content }}</p>
       </article>
     </div>
     <div v-else-if="tab === 'graph'" class="detail-content">
       <GraphVisualization v-if="file.status === 1" :file-id="file.id" />
-      <div v-else class="empty-state">文件处理完成后可查看关联知识。</div>
+      <div v-else class="empty-state">文件尚未处理完成</div>
     </div>
     <dl v-else class="file-metadata">
       <dt>文件名</dt>
       <dd>{{ filename }}</dd>
+      <template v-if="fileTags.length">
+        <dt>标签</dt>
+        <dd>{{ fileTags.join('、') }}</dd>
+      </template>
       <dt>处理状态</dt>
       <dd>
         {{ fileStatusText(file) }}

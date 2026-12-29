@@ -4,9 +4,13 @@ import { api } from '../api'
 import { vMenu } from '../dialog'
 import { confirmDialog, toast } from '../feedback'
 import { wikiStatusInfo } from '../fileStatus'
+import { parseFileTags } from '../fileTags'
 import { archiveFormat } from '../archiveFormat'
 import { sliceTypes } from '../store'
-import ResourceIcon from './ResourceIcon.vue'
+import { Archive, BookOpen, CircleMinus, CircleX, Clock3, Download, Ellipsis, Eye, FileArchive, FileText, FolderInput, Globe, HardDrive, Layers, LoaderCircle, Lock, Network, Pilcrow, RefreshCw, Ruler, Settings2, Sparkles, Tags, Trash2 } from '@lucide/vue'
+import IconButton from './IconButton.vue'
+import IconLabel from './IconLabel.vue'
+import FileStatusIcon from './FileStatusIcon.vue'
 
 const props = defineProps({
   file: {
@@ -55,67 +59,19 @@ const isStorageKb = computed(() => props.kbType === 'storage')
 const archiveLabel = computed(() => archiveFormat(props.file?.filename))
 const isArchive = computed(() => !!archiveLabel.value)
 
-const statusInfo = computed(() => {
-  const wiki = wikiStatusInfo(props.file)
-  if (wiki) return wiki
-  switch (props.file.status) {
-    case 0:
-      return {
-        text: '待处理',
-        color: 'bg-amber-100 text-amber-700',
-        icon: '·',
-      }
-    case 2:
-      return { text: '处理中', color: 'bg-blue-100 text-blue-700', icon: '·' }
-    case 1:
-      return {
-        text: '已完成',
-        color: 'bg-green-100 text-green-700',
-        icon: '✓',
-      }
-    case 3:
-      if (isStorageKb.value)
-        return {
-          text: '已保存',
-          color: 'bg-slate-100 text-slate-600',
-          icon: '✓',
-        }
-      return isArchive.value
-        ? {
-            text: '压缩文件',
-            color: 'bg-purple-100 text-purple-700',
-            icon: archiveLabel.value,
-          }
-        : { text: '不解析', color: 'bg-amber-100 text-amber-700', icon: '—' }
-    case -1:
-      return { text: '处理失败', color: 'bg-red-100 text-red-700', icon: '✗' }
-    default:
-      return { text: '未知', color: 'bg-slate-100 text-slate-700', icon: '?' }
-  }
-})
+const wikiStatus = computed(() => wikiStatusInfo(props.file))
+const wikiIcons = { pending: Clock3, running: LoaderCircle, retrying: RefreshCw, failed: CircleX, skipped: CircleMinus }
+const fileState = computed(() => ({
+  0: 'pending', 2: 'processing', 1: 'completed', 3: 'skipped', '-1': 'failed',
+})[props.file.status] || 'unknown')
 
-const publicInfo = computed(() => ({
-  isPublic: props.file.is_public,
-  text: props.file.is_public ? '公开' : '私有',
-  color: props.file.is_public
-    ? 'bg-green-50 text-green-600 border-green-200'
-    : 'bg-slate-50 text-slate-500 border-slate-200',
-}))
-
+const sliceIcons = { smart: Sparkles, fixed: Ruler, paragraph: Pilcrow }
 const sliceTypeLabel = computed(() => {
-  if (isStorageKb.value) return '存储模式'
   const type = sliceTypes.value.find((t) => t.value === props.file.slice_type)
   return type ? type.label : props.file.slice_type || '智能切片'
 })
 
-const fileTags = computed(() => {
-  if (!props.file.tags) return []
-  try {
-    return JSON.parse(props.file.tags)
-  } catch {
-    return []
-  }
-})
+const fileTags = computed(() => parseFileTags(props.file.tags))
 
 const formatDate = (timestamp) => {
   if (!timestamp) return '-'
@@ -179,7 +135,7 @@ const handleDownload = async (event) => {
 
 const handleTogglePublic = async (event) => {
   closeMenu(event)
-  const newPublic = !publicInfo.value.isPublic
+  const newPublic = !props.file.is_public
   const confirmed = await confirmDialog({
     title: '修改文件可见性',
     message: `确定要将「${props.file.filename}」设置为${newPublic ? '公开' : '私有'}吗？`,
@@ -230,7 +186,7 @@ const handleTogglePublic = async (event) => {
         <div
           class="file-resource-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
         >
-          <ResourceIcon :type="isArchive ? 'archive' : 'file'" />
+          <component :is="isArchive ? FileArchive : FileText" aria-hidden="true" />
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2">
@@ -247,154 +203,91 @@ const handleTogglePublic = async (event) => {
             <span
               v-for="tag in fileTags"
               :key="tag"
-              class="px-2 py-0.5 text-[11px] bg-blue-50 text-blue-600 rounded-full border border-blue-100"
+              :title="tag"
+              class="truncate max-w-full px-2 py-0.5 text-[11px] bg-blue-50 text-blue-600 rounded-full border border-blue-100"
             >
               {{ tag }}
             </span>
           </div>
           <div v-if="(file.status === -1 && file.log) || file.wiki_error" class="mt-1.5 px-2.5 py-1.5 bg-red-50 rounded-md">
-            <p class="text-xs text-red-600">{{ file.wiki_error || file.log }}</p>
+            <p class="line-clamp-2 text-xs text-red-600 [overflow-wrap:anywhere]" :title="file.wiki_error || file.log">{{ file.wiki_error || file.log }}</p>
           </div>
         </div>
       </div>
 
-      <!-- Status & visibility -->
-      <div class="flex flex-wrap items-center gap-1.5">
-        <span :class="['px-2 py-0.5 text-xs rounded-full', statusInfo.color]">
-          {{ statusInfo.icon }} {{ statusInfo.text }}
-        </span>
-        <span :class="['px-1.5 py-0.5 text-[11px] rounded-full border', publicInfo.color]">
-          {{ publicInfo.text }}
-        </span>
-      </div>
+      <div class="file-row-meta">
+        <!-- Status & visibility -->
+        <div class="flex flex-wrap items-center gap-2 text-slate-500">
+          <IconLabel
+            v-if="wikiStatus"
+            :icon="BookOpen"
+            :label="wikiStatus.text"
+            :class="['px-1.5 py-1 text-xs rounded-lg tabular-nums', wikiStatus.color]"
+          >
+            <span v-if="wikiStatus.percent != null" aria-hidden="true">{{ wikiStatus.percent }}%</span>
+            <component v-else :is="wikiIcons[file.wiki_status]" :size="14" aria-hidden="true" />
+          </IconLabel>
+          <IconLabel v-else-if="file.status === 3 && isStorageKb" :icon="HardDrive" label="已保存" />
+          <IconLabel v-else-if="file.status === 3 && isArchive" :icon="Archive" :label="archiveLabel + ' 压缩文件'" />
+          <FileStatusIcon v-else :state="fileState" />
+          <IconLabel :icon="file.is_public ? Globe : Lock" :label="file.is_public ? '公开' : '私有'" />
+        </div>
 
-      <!-- Slice type -->
-      <div class="text-xs text-slate-500 truncate" :title="sliceTypeLabel">
-        {{ sliceTypeLabel }}
-      </div>
+        <!-- Slice type -->
+        <div v-if="isStorageKb || (isArchive && file.status === 3)" aria-hidden="true" class="max-[980px]:hidden"></div>
+        <IconLabel
+          v-else-if="sliceIcons[file.slice_type || 'smart']"
+          :icon="sliceIcons[file.slice_type || 'smart']"
+          :label="sliceTypeLabel"
+          class="text-slate-500"
+        />
+        <span v-else class="text-xs text-slate-500 truncate" :title="sliceTypeLabel">{{ sliceTypeLabel }}</span>
 
-      <!-- Created time -->
-      <div class="text-xs text-slate-400 tabular-nums whitespace-nowrap">
-        {{ formatDate(file.created_at) }}
+        <!-- Created time -->
+        <div class="text-xs text-slate-400 tabular-nums whitespace-nowrap">
+          {{ formatDate(file.created_at) }}
+        </div>
       </div>
 
       <!-- Actions -->
       <div class="file-row-actions justify-end">
-        <button type="button" class="secondary-button" @click="emit('open-detail', file)">
-          打开
-        </button>
+        <IconButton :icon="Eye" label="打开文件" class="compact" @click="emit('open-detail', file)" />
         <details v-menu class="action-menu">
-          <summary aria-label="更多文件操作">•••</summary>
+          <summary aria-label="更多文件操作" title="更多文件操作"><Ellipsis :size="18" aria-hidden="true" /></summary>
           <div class="action-menu-items" role="menu">
             <button type="button" role="menuitem" :disabled="updating" @click="handleTogglePublic">
-              <svg v-if="publicInfo.isPublic" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-              </svg>
-              <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              <span>{{ publicInfo.isPublic ? '设置为私有' : '设置为公开' }}</span>
+              <component :is="file.is_public ? Lock : Globe" aria-hidden="true" />
+              {{ file.is_public ? '设为私有' : '设为公开' }}
             </button>
-
             <button type="button" role="menuitem" @click="runMenuAction($event, 'open-tags')">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
-              </svg>
-              <span>管理标签</span>
+              <Tags aria-hidden="true" /> 标签
             </button>
-
-            <button
-              v-if="file.status === 1 && !isStorageKb && !isArchive"
-              type="button"
-              role="menuitem"
-              @click="runMenuAction($event, 'open-graph')"
-            >
-              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <circle cx="12" cy="12" r="3" />
-                <circle cx="4" cy="8" r="2" />
-                <circle cx="20" cy="8" r="2" />
-                <circle cx="4" cy="16" r="2" />
-                <circle cx="20" cy="16" r="2" />
-                <line x1="6" y1="8" x2="9" y2="10" />
-                <line x1="18" y1="8" x2="15" y2="10" />
-                <line x1="6" y1="16" x2="9" y2="14" />
-                <line x1="18" y1="16" x2="15" y2="14" />
-              </svg>
-              <span>查看知识图谱</span>
+            <template v-if="file.status === 1 && !isStorageKb && !isArchive">
+              <button type="button" role="menuitem" @click="runMenuAction($event, 'open-graph')">
+                <Network aria-hidden="true" /> 知识图谱
+              </button>
+              <button type="button" role="menuitem" @click="runMenuAction($event, 'open-slices')">
+                <Layers aria-hidden="true" /> 文件切片
+              </button>
+            </template>
+            <button v-if="isArchive" type="button" role="menuitem" @click="runMenuAction($event, 'open-archive')">
+              <FileArchive aria-hidden="true" /> 压缩包
             </button>
-
-            <button
-              v-if="file.status === 1 && !isStorageKb && !isArchive"
-              type="button"
-              role="menuitem"
-              @click="runMenuAction($event, 'open-slices')"
-            >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16" />
-              </svg>
-              <span>查看与编辑切片</span>
+            <button v-if="!isStorageKb && !isArchive" type="button" role="menuitem" @click="runMenuAction($event, 'open-settings')">
+              <Settings2 aria-hidden="true" /> 切片方式
             </button>
-
             <button
-              v-if="isArchive"
-              type="button"
-              role="menuitem"
-              @click="runMenuAction($event, 'open-archive')"
-            >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 19a2 2 0 01-2-2V7a2 2 0 012-2h4l2 2h4a2 2 0 012 2v1M5 19h14a2 2 0 002-2v-5a2 2 0 00-2-2H9a2 2 0 00-2 2v5a2 2 0 01-2 2z" />
-              </svg>
-              <span>查看压缩包内容</span>
-            </button>
-
-            <button
-              v-if="!isStorageKb && !isArchive"
-              type="button"
-              role="menuitem"
-              @click="runMenuAction($event, 'open-settings')"
-            >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-              </svg>
-              <span>修改切片方式</span>
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              :disabled="file.status === 2"
+              type="button" role="menuitem" :disabled="file.status === 2"
+              :title="file.status === 2 ? '处理中不可移动' : undefined"
               @click="runMenuAction($event, 'open-move')"
             >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7h5l2 2h11v8a2 2 0 01-2 2H3V7z" />
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 13h6m0 0l-2-2m2 2l-2 2" />
-              </svg>
-              <span>{{ file.status === 2 ? '处理中不可移动' : '移动到其他知识库' }}</span>
+              <FolderInput aria-hidden="true" /> 移动
             </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              :disabled="downloading"
-              @click="handleDownload"
-            >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v12m0 0l4-4m-4 4l-4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
-              </svg>
-              <span>{{ downloading ? '下载中...' : '下载原文件' }}</span>
+            <button type="button" role="menuitem" :disabled="downloading" @click="handleDownload">
+              <Download aria-hidden="true" /> 下载
             </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              class="danger-item"
-              @click="handleDelete"
-            >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-              </svg>
-              <span>删除</span>
+            <button type="button" role="menuitem" class="danger-item" @click="handleDelete">
+              <Trash2 aria-hidden="true" /> 删除
             </button>
           </div>
         </details>

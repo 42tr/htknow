@@ -1,4 +1,6 @@
 <script setup>
+import { ChevronRight, RefreshCw } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import { computed, ref } from 'vue'
 
 const props = defineProps({
@@ -29,10 +31,6 @@ const props = defineProps({
   title: {
     type: String,
     default: '文件状态概览',
-  },
-  subtitle: {
-    type: String,
-    default: '',
   },
 })
 
@@ -105,20 +103,18 @@ const formatTimestamp = (timestamp) => {
 <template>
   <div class="bg-white border border-slate-200 rounded-2xl p-3 shadow-sm">
     <div class="flex flex-wrap md:flex-nowrap items-center gap-3 text-sm">
-      <div class="flex flex-col gap-1 min-w-[180px]">
-        <span class="text-xs font-semibold text-slate-500 uppercase tracking-wide">{{ title }}</span>
-        <span v-if="subtitle" class="text-[11px] text-slate-400">{{ subtitle }}</span>
-        <span class="text-base font-semibold text-slate-900">
-          {{ normalizedStats.total.toLocaleString() }} <span class="ml-1 text-xs text-slate-400">文件总数</span>
-        </span>
-        <button
+      <div class="flex items-center gap-2">
+        <span class="text-xs font-semibold text-slate-500">{{ title }}</span>
+        <strong class="tabular-nums">{{ normalizedStats.total.toLocaleString() }}</strong>
+        <IconButton
           v-if="!error && !loading && hasFailedFiles"
-          class="mt-1 w-fit px-2.5 py-1 text-xs font-medium rounded-lg border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 disabled:opacity-60 disabled:cursor-not-allowed"
+          :icon="RefreshCw"
+          :label="`重试 ${normalizedStats.failed} 个失败文件`"
+          class="compact danger"
+          :busy="retryFailedLoading"
           :disabled="retryFailedLoading"
           @click="emit('reparse-failed')"
-        >
-          {{ retryFailedLoading ? '提交中...' : `重试失败文件 (${normalizedStats.failed})` }}
-        </button>
+        />
       </div>
 
       <div class="flex-1 min-w-0">
@@ -127,7 +123,7 @@ const formatTimestamp = (timestamp) => {
           class="px-3 py-2 rounded-xl bg-red-50 text-red-600 text-xs flex items-center justify-between"
         >
           <span class="truncate">{{ error }}</span>
-          <button class="text-red-600 underline" @click="emit('retry')">重试</button>
+          <IconButton :icon="RefreshCw" class="compact" label="重试" @click="emit('retry')" />
         </div>
 
         <div v-else>
@@ -137,7 +133,7 @@ const formatTimestamp = (timestamp) => {
 
           <div
             v-else-if="hasData"
-            class="flex items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-300"
+            class="flex flex-wrap items-center gap-2"
           >
             <div
               v-for="card in cards"
@@ -148,6 +144,11 @@ const formatTimestamp = (timestamp) => {
                   ? 'cursor-pointer'
                   : ''
               ]"
+              :role="canPreview(card) ? 'button' : undefined"
+              :tabindex="canPreview(card) ? 0 : undefined"
+              :aria-pressed="canPreview(card) ? selectedCard === card.key : undefined"
+              @keydown.space.prevent="togglePreview(card)"
+              @keydown.enter="togglePreview(card)"
               @mouseenter="hoveredCard = card.key"
               @mouseleave="hoveredCard = null"
               @click="togglePreview(card)"
@@ -161,7 +162,7 @@ const formatTimestamp = (timestamp) => {
           </div>
 
           <div v-else class="text-xs text-slate-400 px-3 py-2">
-            暂无文件统计数据
+            暂无文件
           </div>
         </div>
       </div>
@@ -173,7 +174,7 @@ const formatTimestamp = (timestamp) => {
     >
       <div class="flex items-center justify-between text-[11px] uppercase tracking-wide text-slate-400 mb-2">
         <span>{{ previewTitle }}</span>
-        <span>最近 {{ previewFiles.length }} 项</span>
+        <span>{{ previewFiles.length }}</span>
       </div>
       <ul class="space-y-1">
         <li
@@ -190,10 +191,10 @@ const formatTimestamp = (timestamp) => {
             <span class="min-w-0 flex-1">
               <span class="block font-medium text-slate-800 truncate group-hover:text-blue-700">{{ file.filename }}</span>
               <span class="block text-[11px] text-slate-400 group-hover:text-blue-500">
-                位置：{{ file.kb_path || file.kb_name || '未分配知识库' }} · {{ activePreviewCard === 'failed' ? '失败时间' : '更新时间' }} {{ formatTimestamp(file.updated_at) }}
+                {{ file.kb_path || file.kb_name || '待归类文件' }} · {{ formatTimestamp(file.updated_at) }}
               </span>
             </span>
-            <span class="shrink-0 text-slate-300 group-hover:text-blue-500" aria-hidden="true">›</span>
+            <ChevronRight :size="16" aria-hidden="true" />
           </button>
         </li>
       </ul>

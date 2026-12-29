@@ -14,233 +14,147 @@
         </span>
       </div>
 
-      <nav class="flex flex-1 items-center justify-center gap-6">
-        <button class="cursor-pointer rounded-lg border border-cm-default bg-cm-input px-[18px] py-2 text-base text-cm-secondary transition hover:border-cm-strong hover:bg-cm-accent-soft hover:text-cm-primary" @click="router.push('/')">任务视图</button>
-        <button class="cursor-pointer rounded-lg border border-cm-default bg-cm-input px-[18px] py-2 text-base text-cm-secondary transition hover:border-cm-strong hover:bg-cm-accent-soft hover:text-cm-primary" @click="router.push('/task-center')">流程管理</button>
-        <button class="cursor-pointer rounded-lg border border-cm-strong bg-cm-accent-soft px-[18px] py-2 text-base text-cm-primary shadow-cm-glow-soft">知识空间</button>
+      <nav class="flex flex-1 items-center justify-center gap-3" aria-label="主导航">
+        <IconButton :icon="Grid" label="任务视图" @click="router.push('/')" />
+        <IconButton :icon="List" label="流程管理" @click="router.push('/task-center')" />
+        <IconButton :icon="Collection" label="知识空间" aria-current="page" primary />
       </nav>
 
       <div class="flex items-center gap-3">
-        <button class="h-[34px] w-[34px] cursor-pointer rounded-lg border border-cm-default bg-cm-input text-cm-secondary transition hover:border-cm-strong hover:bg-cm-accent-soft hover:text-cm-primary" title="刷新" @click="refreshAll">⟳</button>
+        <IconButton :icon="Refresh" label="刷新" @click="refreshAll" />
         <span class="inline-flex h-[34px] w-[34px] items-center justify-center rounded-full bg-[var(--cm-brand-gradient-diagonal)] font-bold text-cm-inverse">{{ userInitial }}</span>
         <span class="text-cm-secondary max-[980px]:hidden">{{ currentUser?.username || '用户' }}</span>
       </div>
     </header>
 
     <main
-      :class="[
-        'grid min-h-0 bg-cm-canvas max-[980px]:grid-cols-1',
-        embedded ? 'h-full grid-cols-[300px_minmax(0,1fr)]' : 'h-[calc(100vh-60px)] grid-cols-[300px_minmax(0,1fr)]'
-      ]"
+      class="grid min-h-0 grid-cols-[300px_minmax(0,1fr)] bg-cm-canvas max-[980px]:grid-cols-1 max-[980px]:grid-rows-[auto_minmax(0,1fr)]"
+      :class="embedded ? 'h-full' : 'h-[calc(100vh-60px)]'"
     >
-      <aside class="space-directory min-h-0 overflow-auto border-r border-cm-divider bg-cm-sidebar px-4 py-[18px] max-[980px]:h-[280px] max-[980px]:border-b max-[980px]:border-r-0 max-[980px]:border-cm-divider">
-        <section class="mb-4 flex items-center justify-between">
-          <h2 class="m-0 text-lg font-semibold">知识空间</h2>
-          <button :class="getPanelButtonClasses(true, 'px-3.5 py-1.5')" @click="openCreateDialog">+ 新建</button>
-        </section>
-
-        <label class="flex h-10 items-center gap-2 rounded-[9px] border border-cm-default bg-cm-input px-3 text-cm-tertiary">
-          <span>⌕</span>
-          <input v-model="kbFilter" class="w-full border-0 bg-transparent font-inherit text-cm-primary outline-none placeholder:text-cm-tertiary" placeholder="搜索知识库" />
-        </label>
-
-        <section v-if="channelKnowledgeBases.length" class="mt-6">
-          <h3 class="mb-2.5 mt-0 text-[15px] text-cm-secondary">频道知识库</h3>
-          <button
-            v-for="kb in channelKnowledgeBases"
-            :key="kb.id"
-            :class="getKnowledgeItemClasses(kb)"
-            @click="selectKnowledgeBase(kb)"
-          >
-            <span class="text-cm-accent">▣</span>
-            <span class="min-w-0">
-              <span class="block overflow-hidden text-ellipsis whitespace-nowrap font-bold">{{ channelKbName(kb.name) }}</span>
-              <span class="mt-1 block truncate text-[13px] text-cm-tertiary">频道 · {{ kb.file_count || 0 }} 文档</span>
-            </span>
-            <span class="inline-flex items-center gap-1.5 opacity-70 group-hover:opacity-100">
-              <span :class="getKnowledgeActionClasses()" title="编辑" @click.stop="openEditDialog(kb)">
-                <svg class="h-3.5 w-3.5 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M14.7 6.3a4 4 0 0 0-5 5L4 17v3h3l5.7-5.7a4 4 0 0 0 5-5l-2.3 2.3-3-3z" />
-                </svg>
-              </span>
-              <span :class="getKnowledgeActionClasses(true)" title="删除" @click.stop="removeKnowledgeBase(kb)">
-                <svg class="h-3.5 w-3.5 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M4 7h16" />
-                  <path d="M9 7V5h6v2" />
-                  <path d="M6 7l1 13h10l1-13" />
-                  <path d="M10 11v5" />
-                  <path d="M14 11v5" />
-                </svg>
-              </span>
-            </span>
-          </button>
-        </section>
-
-        <section class="mt-6">
-          <h3 class="mb-2.5 mt-0 text-[15px] text-cm-secondary">公共知识空间</h3>
-          <button
-            v-for="kb in publicKnowledgeBases"
-            :key="kb.id"
-            :class="getKnowledgeItemClasses(kb)"
-            @click="selectKnowledgeBase(kb)"
-          >
-            <span class="text-cm-accent">▣</span>
-            <span class="min-w-0">
-              <span class="block overflow-hidden text-ellipsis whitespace-nowrap font-bold">{{ kb.name }}</span>
-              <span class="mt-1 block truncate text-[13px] text-cm-tertiary">全平台公开 · {{ kb.file_count || 0 }} 文档</span>
-            </span>
-            <span class="inline-flex items-center gap-1.5 opacity-70 group-hover:opacity-100">
-              <span :class="getKnowledgeActionClasses()" title="编辑" @click.stop="openEditDialog(kb)">
-                <svg class="h-3.5 w-3.5 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M14.7 6.3a4 4 0 0 0-5 5L4 17v3h3l5.7-5.7a4 4 0 0 0 5-5l-2.3 2.3-3-3z" />
-                </svg>
-              </span>
-              <span :class="getKnowledgeActionClasses(true)" title="删除" @click.stop="removeKnowledgeBase(kb)">
-                <svg class="h-3.5 w-3.5 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M4 7h16" />
-                  <path d="M9 7V5h6v2" />
-                  <path d="M6 7l1 13h10l1-13" />
-                  <path d="M10 11v5" />
-                  <path d="M14 11v5" />
-                </svg>
-              </span>
-            </span>
-          </button>
-        </section>
-
-        <section class="mt-6">
-          <h3 class="mb-2.5 mt-0 text-[15px] text-cm-secondary">个人知识空间</h3>
-          <button
-            v-for="kb in privateKnowledgeBases"
-            :key="kb.id"
-            :class="getKnowledgeItemClasses(kb)"
-            @click="selectKnowledgeBase(kb)"
-          >
-            <span class="text-cm-info">▤</span>
-            <span class="min-w-0">
-              <span class="block overflow-hidden text-ellipsis whitespace-nowrap font-bold">{{ kb.name }}</span>
-              <span class="mt-1 block truncate text-[13px] text-cm-tertiary">仅自己可见 · {{ kb.file_count || 0 }} 文档</span>
-            </span>
-            <span class="inline-flex items-center gap-1.5 opacity-70 group-hover:opacity-100">
-              <span :class="getKnowledgeActionClasses()" title="编辑" @click.stop="openEditDialog(kb)">
-                <svg class="h-3.5 w-3.5 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M14.7 6.3a4 4 0 0 0-5 5L4 17v3h3l5.7-5.7a4 4 0 0 0 5-5l-2.3 2.3-3-3z" />
-                </svg>
-              </span>
-              <span :class="getKnowledgeActionClasses(true)" title="删除" @click.stop="removeKnowledgeBase(kb)">
-                <svg class="h-3.5 w-3.5 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M4 7h16" />
-                  <path d="M9 7V5h6v2" />
-                  <path d="M6 7l1 13h10l1-13" />
-                  <path d="M10 11v5" />
-                  <path d="M14 11v5" />
-                </svg>
-              </span>
-            </span>
-          </button>
-          <p v-if="!privateKnowledgeBases.length" class="text-cm-tertiary">暂无个人知识库</p>
-        </section>
-
-        <section v-if="kbTotal > KB_PAGE_SIZE" class="mt-6 flex items-center justify-between gap-2 border-t border-cm-divider pt-4 text-sm text-cm-secondary">
-          <button :class="getPanelButtonClasses(false, 'px-3 py-1.5')" :disabled="kbPage <= 1 || listLoading" @click="changeKbPage(kbPage - 1)">上一页</button>
-          <span class="text-cm-tertiary">{{ kbPage }} / {{ kbTotalPages }}</span>
-          <button :class="getPanelButtonClasses(false, 'px-3 py-1.5')" :disabled="kbPage >= kbTotalPages || listLoading" @click="changeKbPage(kbPage + 1)">下一页</button>
-        </section>
+      <aside class="space-directory min-h-0 overflow-auto border-r border-cm-divider bg-cm-sidebar p-4 max-[980px]:max-h-[46dvh] max-[980px]:border-r-0 max-[980px]:border-b max-[980px]:py-3">
+        <div class="flex items-center gap-2 min-[981px]:flex-wrap">
+          <h2 class="mr-auto text-lg font-semibold max-[980px]:sr-only">知识空间</h2>
+          <IconButton
+            class="min-[981px]:hidden"
+            :icon="directoryOpen ? ArrowUp : ArrowDown"
+            :label="directoryOpen ? '收起目录' : '展开目录'"
+            :aria-expanded="directoryOpen"
+            aria-controls="space-list"
+            @click="directoryOpen = !directoryOpen"
+          />
+          <IconButton class="max-[980px]:order-last" :icon="FolderAdd" label="新建知识库" primary @click="openCreateDialog" />
+          <label class="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-[9px] border border-cm-default bg-cm-input px-3 text-cm-tertiary min-[981px]:mt-2 min-[981px]:basis-full">
+            <el-icon aria-hidden="true"><Search /></el-icon>
+            <input
+              v-model="kbFilter"
+              class="min-w-0 flex-1 bg-transparent text-cm-primary outline-none placeholder:text-cm-tertiary"
+              aria-label="搜索知识库"
+              placeholder="搜索知识库"
+              @focus="directoryOpen = true"
+              @keydown.esc="directoryOpen = false"
+            />
+          </label>
+        </div>
+        <div id="space-list" :class="{ 'max-[980px]:hidden': !directoryOpen }">
+          <section v-for="group in directoryGroups" :key="group.label" class="mt-4" :aria-label="group.label">
+            <div v-for="kb in group.items" :key="kb.id" :class="getKnowledgeItemClasses(kb)">
+              <button
+                type="button"
+                class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg py-3 pl-3 text-left"
+                :aria-current="selectedKbId === kb.id ? 'true' : undefined"
+                :title="group.label + ' · ' + channelKbName(kb.name)"
+                @click="directoryOpen = false; selectKnowledgeBase(kb)"
+              >
+                <el-icon class="shrink-0 text-cm-accent" aria-hidden="true"><component :is="group.icon" /></el-icon>
+                <span class="truncate font-semibold">{{ channelKbName(kb.name) }}</span>
+                <span class="ml-auto text-xs text-cm-tertiary" :title="(kb.file_count || 0) + ' 个文档'">
+                  {{ kb.file_count || 0 }}<span class="sr-only"> 个文档</span>
+                </span>
+              </button>
+              <IconButton :icon="EditPen" :label="'编辑 ' + channelKbName(kb.name)" @click="openEditDialog(kb)" />
+              <IconButton :icon="Delete" :label="'删除 ' + channelKbName(kb.name)" class="space-delete" @click="removeKnowledgeBase(kb)" />
+            </div>
+          </section>
+          <p v-if="!listLoading && !filteredKnowledgeBases.length" class="py-4 text-center text-sm text-cm-tertiary">
+            {{ kbFilter.trim() ? '无匹配项' : '暂无知识库' }}
+          </p>
+          <nav v-if="kbTotal > KB_PAGE_SIZE" class="mt-4 flex items-center justify-between border-t border-cm-divider pt-3 text-sm text-cm-tertiary" aria-label="知识库分页">
+            <IconButton :icon="ArrowLeft" label="上一页" :disabled="kbPage <= 1 || listLoading" @click="changeKbPage(kbPage - 1)" />
+            <span>{{ kbPage }} / {{ kbTotalPages }}</span>
+            <IconButton :icon="ArrowRight" label="下一页" :disabled="kbPage >= kbTotalPages || listLoading" @click="changeKbPage(kbPage + 1)" />
+          </nav>
+        </div>
       </aside>
 
-      <section
-        :class="[
-          'min-h-0 overflow-auto bg-cm-canvas px-7 pb-10 pt-[22px] text-cm-primary max-[980px]:p-4',
-          embedded ? 'max-[980px]:h-[calc(100vh-280px)]' : 'max-[980px]:h-[calc(100vh-340px)]'
-        ]"
-      >
-        <section class="space-heading flex justify-between gap-5 border border-cm-default px-5 py-[18px] max-[980px]:flex-col">
+      <section class="min-h-0 min-w-0 overflow-auto bg-cm-canvas px-7 pb-10 pt-[22px] text-cm-primary max-[980px]:p-4">
+        <section class="space-heading flex items-center justify-between gap-3 border border-cm-default p-4">
           <div class="min-w-0 [overflow-wrap:anywhere]">
-            <div class="flex flex-wrap items-center gap-2.5">
-              <span class="text-[22px] text-cm-accent">▣</span>
-              <h1 class="m-0 text-xl font-semibold break-all">{{ channelKbName(selectedDetail?.name || selectedKb?.name) || '知识库' }}</h1>
-              <span :class="getVisibilityPillClasses()">{{ isSelectedPublic ? '可检索' : '私有' }}</span>
-              <span class="rounded-[7px] border border-cm-default bg-cm-surface-muted px-2 py-0.5 text-xs text-cm-tertiary">{{ isSelectedPublic ? '全平台公开' : '仅自己可见' }}</span>
+            <div class="flex items-center gap-2.5">
+              <span v-if="selectedKbId" class="inline-flex text-cm-accent" :title="isSelectedPublic ? '全平台公开' : '仅自己可见'">
+                <el-icon :size="19" aria-hidden="true"><component :is="isSelectedPublic ? Unlock : Lock" /></el-icon>
+                <span class="sr-only">{{ isSelectedPublic ? '全平台公开' : '仅自己可见' }}</span>
+              </span>
+              <h1 class="m-0 text-xl font-semibold">{{ channelKbName(selectedDetail?.name || selectedKb?.name) || '知识库' }}</h1>
             </div>
-            <p class="ml-8 mt-1.5 text-cm-tertiary">{{ selectedDetail?.description || selectedKb?.description || '暂无描述' }}</p>
+            <p v-if="selectedDetail?.description || selectedKb?.description" class="ml-7 mt-1 text-sm text-cm-tertiary">
+              {{ selectedDetail?.description || selectedKb?.description }}
+            </p>
           </div>
-          <div class="flex shrink-0 items-center gap-2.5">
-            <button :class="getPanelButtonClasses(false, 'h-[38px] px-3.5')" @click="reparseSelected" :disabled="!selectedKbId || actionLoading">重新解析</button>
-            <!-- <button :class="getPanelButtonClasses(false, 'h-[38px] px-3.5')" @click="openWiki" :disabled="!selectedKbId">Wiki</button> -->
-            <!-- <button :class="getPanelButtonClasses(false, 'h-[38px] px-3.5')" @click="openEditDialog" :disabled="!selectedKbId">设置</button> -->
-          </div>
+          <IconButton :icon="RefreshRight" label="重新解析知识库" :disabled="!selectedKbId || actionLoading" @click="reparseSelected" />
         </section>
 
-        <section v-if="isSelectedChannelKb" class="mt-[18px] rounded-[10px] border border-cm-default bg-cm-surface px-5 pb-5 pt-[18px]" aria-labelledby="channel-overview-title">
-          <div class="mb-4 flex items-center justify-between gap-5 max-[980px]:items-start">
-            <div>
-              <div class="flex items-center gap-2 text-cm-accent [&_.el-icon]:text-[19px]">
-                <el-icon><DataAnalysis /></el-icon>
-                <h2 id="channel-overview-title" class="m-0 text-base text-cm-heading">频道知识概览</h2>
-              </div>
-              <p class="ml-[27px] mt-1 text-xs text-cm-tertiary">
-                资料类型与处理状态
-                <span v-if="!channelOverviewLoading">
-                  · 已就绪 {{ statusBreakdown.completed || 0 }} · 处理中 {{ statusBreakdown.processing || 0 }} · 失败 {{ statusBreakdown.failed || 0 }}
-                </span>
-              </p>
-            </div>
-            <span :class="getSyncPillClasses()">
-              <span class="h-1.5 w-1.5 rounded-full bg-current shadow-[0_0_8px_currentColor]"></span>
-              {{ statusBreakdown.processing > 0 ? '同步处理中' : '自动同步' }}
-            </span>
-          </div>
-
-          <div class="grid grid-cols-6 gap-2.5 max-[980px]:grid-cols-2 min-[981px]:max-[1440px]:grid-cols-3" :aria-busy="channelOverviewLoading">
-            <button
-              v-for="card in channelOverviewCards"
-              :key="card.key"
-              type="button"
-              :class="getOverviewCardClasses(card)"
-              :aria-pressed="activeChannelTag === card.tag"
-              @click="selectChannelTag(card.tag)"
-            >
-              <span :class="getOverviewIconClasses(card)">
-                <el-icon><component :is="card.icon" /></el-icon>
-              </span>
-              <span class="min-w-0 flex-1">
-                <span class="block overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-bold text-cm-heading">{{ card.label }}</span>
-                <span class="mt-1 block overflow-hidden text-ellipsis whitespace-nowrap text-[11px] text-cm-tertiary">{{ card.description }}</span>
-              </span>
-              <strong class="flex-none text-xl text-cm-accent [font-variant-numeric:tabular-nums]">{{ channelOverviewLoading ? '—' : card.count }}</strong>
-            </button>
-          </div>
+        <section v-if="isSelectedChannelKb" class="mt-4 flex flex-wrap items-center gap-2" aria-label="频道资料" :aria-busy="channelOverviewLoading">
+          <button
+            v-for="card in channelOverviewCards"
+            :key="card.key"
+            type="button"
+            class="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition hover:border-cm-focus"
+            :class="activeChannelTag === card.tag ? 'border-cm-focus bg-cm-accent-soft text-cm-accent' : 'border-cm-default bg-cm-surface'"
+            :aria-pressed="activeChannelTag === card.tag"
+            @click="selectChannelTag(card.tag)"
+          >
+            <el-icon aria-hidden="true"><component :is="card.icon" /></el-icon>
+            <span class="truncate">{{ card.label }}</span>
+            <span class="tabular-nums">{{ channelOverviewLoading ? '—' : card.count }}</span>
+          </button>
+          <span class="ml-auto inline-flex" :class="statusBreakdown.processing ? 'text-cm-info' : 'text-cm-success'"
+            :title="statusBreakdown.processing ? '同步处理中' : '自动同步'">
+            <el-icon aria-hidden="true"><Refresh :class="{ 'animate-spin': statusBreakdown.processing }" /></el-icon>
+            <span class="sr-only">{{ statusBreakdown.processing ? '同步处理中' : '自动同步' }}</span>
+          </span>
         </section>
 
-        <section
-          :class="[
-            'mt-6 flex min-h-[164px] flex-col items-center justify-center gap-2 rounded-[10px] border border-dashed border-cm-default bg-cm-surface',
-            isDragging ? 'border-cm-focus bg-cm-accent-soft' : ''
-          ]"
+        <input ref="fileInputRef" type="file" multiple class="hidden" @change="handleFilePicked" />
+        <button
+          type="button"
+          aria-label="上传文件"
+          title="点击或拖入文件上传"
+          class="mt-4 flex min-h-20 w-full cursor-pointer items-center justify-center rounded-xl border border-dashed text-cm-accent transition hover:border-cm-focus hover:bg-cm-accent-soft disabled:cursor-not-allowed disabled:opacity-55 max-[640px]:min-h-16"
+          :class="isDragging ? 'border-cm-focus bg-cm-accent-soft' : 'border-cm-default bg-cm-surface'"
+          :disabled="!selectedKbId || actionLoading"
+          @click="fileInputRef?.click()"
           @dragenter.prevent="isDragging = true"
           @dragover.prevent="isDragging = true"
           @dragleave.prevent="isDragging = false"
           @drop.prevent="handleDrop"
         >
-          <input ref="fileInputRef" type="file" multiple class="hidden" @change="handleFilePicked" />
-          <div class="text-[44px] leading-none text-cm-accent">⇧</div>
-          <strong class="text-center text-cm-heading"><span class="max-[640px]:hidden">拖拽文件到此处，或</span><button class="mx-1 cursor-pointer border-0 bg-transparent font-inherit font-extrabold text-cm-accent" @click="fileInputRef?.click()">点击选择批量上传</button></strong>
-          <span class="px-4 text-center text-sm text-cm-tertiary">支持 PDF / Word / Excel / Markdown / TXT，单文件建议不超过 50MB</span>
-        </section>
+          <el-icon :size="36" class="pointer-events-none" aria-hidden="true"><UploadFilled /></el-icon>
+        </button>
 
-        <section class="mt-[22px] rounded-[10px] border border-cm-default bg-cm-surface p-5">
-          <label class="mb-3.5 flex gap-2 text-cm-accent">
-            <span>⌕</span>
-            <strong>检索</strong>
-          </label>
-          <div class="flex gap-3">
-            <input v-model="searchQuery" class="h-[42px] w-full rounded-[9px] border border-cm-default bg-cm-input px-3.5 text-cm-primary outline-none placeholder:text-cm-tertiary focus:border-cm-focus" placeholder="输入查询语句，验证检索是否准确" @keyup.enter="runSearch" />
-            <button :class="getPanelButtonClasses(true, 'w-[92px]')" :disabled="!searchQuery.trim() || searchLoading" @click="runSearch">检索</button>
-          </div>
+        <section class="mt-4 rounded-xl border border-cm-default bg-cm-surface p-4 max-[640px]:p-3">
+          <form class="flex items-center gap-2" role="search" @submit.prevent="runSearch">
+            <input
+              v-model="searchQuery"
+              class="h-10 min-w-0 flex-1 rounded-lg border border-cm-default bg-cm-input px-3.5 text-cm-primary outline-none placeholder:text-cm-tertiary focus:border-cm-focus"
+              aria-label="搜索文档"
+              placeholder="搜索文档"
+            />
+            <IconButton type="submit" :icon="Search" label="搜索" primary :busy="searchLoading" :disabled="!selectedKbId || !searchQuery.trim() || searchLoading" />
+          </form>
           <div v-if="searchResults.length" class="mt-4 grid gap-2.5">
             <div class="flex items-center justify-between text-[13px] text-cm-secondary">
-              <span>检索结果 {{ searchResults.length }} 条</span>
-              <button type="button" class="h-7 w-7 cursor-pointer rounded-md border border-cm-default bg-cm-surface-muted text-cm-secondary transition hover:border-cm-focus hover:text-cm-heading" title="关闭检索结果" @click="clearSearchResults">×</button>
+              <span>{{ searchResults.length }} 条结果</span>
+              <IconButton :icon="Close" label="关闭检索结果" @click="clearSearchResults" />
             </div>
             <article v-for="item in searchResults" :key="item.wiki ? 'wiki-' + item.wiki.page.id : item.id" class="min-w-0 rounded-lg border border-cm-default bg-cm-surface-muted px-3.5 py-3">
               <div class="flex items-center justify-between gap-3.5">
@@ -248,79 +162,85 @@
                 <span class="shrink-0 text-xs text-cm-accent">{{ formatScore(item.score) }}</span>
               </div>
               <p class="my-2 overflow-hidden text-cm-primary [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:3]">{{ item.content }}</p>
-              <small class="text-cm-tertiary">{{ item.kb?.name || selectedDetail?.name || '知识库' }}</small>
+              <small v-if="item.kb?.name && item.kb.name !== selectedDetail?.name" class="text-cm-tertiary">{{ item.kb.name }}</small>
             </article>
           </div>
-        </section>
-
-        <section class="mt-[22px] rounded-[10px] border border-cm-default bg-cm-surface p-5">
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-x-[18px] gap-y-1">
-            <h2 class="m-0 text-lg text-cm-heading">
-              文档列表<span v-if="activeChannelTagLabel"> · {{ activeChannelTagLabel }}</span> ({{ documentTotal }})
+          <div class="my-3 flex flex-wrap items-center justify-between gap-2 text-sm text-cm-tertiary">
+            <h2 class="inline-flex items-center gap-1.5 font-semibold text-cm-heading" title="文档">
+              <el-icon aria-hidden="true"><Files /></el-icon>
+              <span class="sr-only">文档</span>{{ documentTotal }}
+              <span v-if="activeChannelTagLabel">· {{ activeChannelTagLabel }}</span>
             </h2>
-            <div class="flex items-center gap-3 text-[13px] text-cm-tertiary">
-              <span>已完成 {{ statusBreakdown.completed || 0 }}</span>
-              <span>处理中 {{ statusBreakdown.processing || 0 }}</span>
-              <span>失败 {{ statusBreakdown.failed || 0 }}</span>
+            <div class="flex items-center gap-4 tabular-nums">
+              <span v-for="item in statusCounts" :key="item.label" :title="item.label" class="inline-flex items-center gap-1">
+                <span :class="item.tone" class="inline-flex" aria-hidden="true"><el-icon><component :is="item.icon" /></el-icon></span>
+                <span class="sr-only">{{ item.label }}</span>{{ item.count }}
+              </span>
             </div>
           </div>
-
-          <div v-if="detailLoading" class="p-9 text-center text-cm-tertiary">加载知识库中...</div>
+          <div v-if="detailLoading" class="p-9 text-center text-cm-tertiary" role="status">
+            <el-icon class="animate-spin" aria-hidden="true"><Loading /></el-icon>
+            <span class="sr-only">加载文档</span>
+          </div>
           <div v-else-if="!documentTotal" class="p-9 text-center text-cm-tertiary">暂无文档</div>
           <div v-else class="border-t border-cm-divider">
             <div
               v-for="file in files"
               :key="file.id"
-              class="grid min-h-[52px] grid-cols-[24px_minmax(0,1fr)_86px_96px_158px] items-center gap-2.5 border-b border-cm-divider max-[640px]:grid-cols-[1fr_1fr_auto] max-[640px]:py-3"
+              class="grid min-h-[52px] grid-cols-[22px_minmax(0,1fr)_78px_36px_156px] items-center gap-2 border-b border-cm-divider last:border-0 max-[640px]:grid-cols-[minmax(0,1fr)_auto_36px] max-[640px]:gap-y-0 max-[640px]:py-2"
             >
-              <span class="text-cm-secondary max-[640px]:hidden">▤</span>
+              <span class="inline-flex text-cm-secondary max-[640px]:hidden" aria-hidden="true"><el-icon><Document /></el-icon></span>
               <span class="min-w-0 truncate max-[640px]:col-span-2" :title="file.filename">{{ cleanFilename(file.filename) }}</span>
-              <span class="text-cm-tertiary max-[640px]:col-start-1 max-[640px]:row-start-2 max-[640px]:text-sm">{{ formatSize(file.size) }}</span>
-              <span
-                class="whitespace-nowrap max-[640px]:justify-self-end"
-                :class="getDocumentStatusClasses(file.status)"
-              >
-                <el-icon class="leading-none"><component :is="statusMeta(file.status).icon" /></el-icon>
-                {{ statusMeta(file.status).text }}
-                <span
-                  v-if="isFailedStatus(file.status)"
-                  class="absolute bottom-[calc(100%+8px)] right-0 z-20 hidden max-h-[260px] w-[min(360px,70vw)] cursor-default whitespace-normal rounded-lg border border-[color-mix(in_srgb,var(--cm-status-danger)_32%,transparent)] bg-cm-panel px-3 py-2.5 text-cm-primary no-underline shadow-[0_14px_32px_color-mix(in_srgb,var(--cm-bg-canvas)_42%,transparent)] group-hover:block"
-                >
-                  <span class="mb-1.5 block text-xs font-bold text-cm-danger">处理日志</span>
-                  <span class="block max-h-[200px] overflow-auto overscroll-contain break-words font-mono text-xs leading-[1.45] text-cm-primary [user-select:text]">{{ failureLogTitle(file) }}</span>
-                </span>
+              <span class="text-sm text-cm-tertiary max-[640px]:col-start-1 max-[640px]:row-start-2">{{ formatSize(file.size) }}</span>
+              <el-popover v-if="isFailedStatus(file.status)" placement="top-end" trigger="click" width="min(330px, 80vw)" title="处理日志">
+                <template #reference>
+                  <IconButton :icon="CircleClose" danger label="处理失败，查看日志" />
+                </template>
+                <pre class="max-h-48 overflow-auto whitespace-pre-wrap break-words text-xs">{{ failureLogTitle(file) }}</pre>
+              </el-popover>
+              <span v-else class="inline-flex justify-center" :class="statusMeta(file.status).color" :title="statusMeta(file.status).text">
+                <el-icon :size="18" aria-hidden="true"><component :is="statusMeta(file.status).icon" /></el-icon>
+                <span class="sr-only">{{ statusMeta(file.status).text }}</span>
               </span>
-              <div class="flex justify-end gap-2.5 max-[640px]:col-span-2">
-                <button v-if="isCompletedStatus(file.status)" :class="getDocumentActionButtonClasses()" title="查看切片" aria-label="查看切片" @click="openSlicesDialog(file)">▤</button>
-                <button :class="getDocumentActionButtonClasses()" title="下载" aria-label="下载" @click="downloadFile(file)">⇩</button>
-                <button :class="getDocumentActionButtonClasses()" title="重新解析" aria-label="重新解析" @click="reparseFile(file)">↻</button>
-                <button :class="getDocumentActionButtonClasses()" title="删除" aria-label="删除" @click="removeFile(file)">⌫</button>
+              <div class="flex justify-end gap-1 max-[640px]:col-span-2">
+                <IconButton v-if="isCompletedStatus(file.status)" :icon="Tickets" label="查看切片" @click="openSlicesDialog(file)" />
+                <IconButton :icon="Download" label="下载" @click="downloadFile(file)" />
+                <IconButton :icon="RefreshRight" label="重新解析" @click="reparseFile(file)" />
+                <IconButton :icon="Delete" label="删除" class="space-delete" @click="removeFile(file)" />
               </div>
             </div>
           </div>
           <div v-if="!detailLoading && documentTotal > documentPageSize" class="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-cm-divider pt-3.5 text-[13px] text-cm-tertiary">
-            <span>第 {{ documentPage }} / {{ documentPageCount }} 页</span>
-            <div class="inline-flex flex-wrap items-center gap-2">
-              <button type="button" :class="getPaginationButtonClasses()" :disabled="documentPage <= 1" @click="changeDocumentPage(documentPage - 1)">上一页</button>
+            <span>{{ documentPage }} / {{ documentPageCount }}</span>
+            <div class="inline-flex flex-wrap items-center gap-1">
+              <IconButton :icon="ArrowLeft" label="上一页" :disabled="documentPage <= 1" @click="changeDocumentPage(documentPage - 1)" />
               <button
                 v-for="pageItem in documentPageItems"
                 :key="pageItem"
                 type="button"
                 :class="getPaginationButtonClasses(pageItem === documentPage)"
+                :aria-current="pageItem === documentPage ? 'page' : undefined"
                 @click="changeDocumentPage(pageItem)"
               >
                 {{ pageItem }}
               </button>
-              <button type="button" :class="getPaginationButtonClasses()" :disabled="documentPage >= documentPageCount" @click="changeDocumentPage(documentPage + 1)">下一页</button>
+              <IconButton :icon="ArrowRight" label="下一页" :disabled="documentPage >= documentPageCount" @click="changeDocumentPage(documentPage + 1)" />
             </div>
           </div>
         </section>
       </section>
     </main>
 
-    <div v-if="dialogOpen" class="fixed inset-0 z-[10000] flex items-center justify-center bg-[color-mix(in_srgb,var(--cm-bg-canvas)_72%,transparent)]" @click.self="closeDialog">
-      <form class="grid w-[min(460px,calc(100vw-32px))] gap-4 rounded-xl border border-cm-strong bg-cm-panel p-6 text-cm-primary shadow-[0_24px_80px_color-mix(in_srgb,var(--cm-bg-canvas)_45%,transparent)]" @submit.prevent="submitKnowledgeBase">
-        <h2 class="m-0">{{ dialogMode === 'create' ? '新建知识库' : '知识库设置' }}</h2>
+    <el-dialog
+      v-model="dialogOpen"
+      class="space-dialog"
+      width="min(460px, calc(100vw - 32px))"
+      :title="dialogMode === 'create' ? '新建知识库' : '知识库设置'"
+      :show-close="false"
+      align-center
+      destroy-on-close
+    >
+      <form class="grid gap-4" @submit.prevent="submitKnowledgeBase">
         <label class="flex flex-col gap-2 text-cm-secondary">
           名称
           <input v-model="kbForm.name" class="w-full rounded-lg border border-cm-default bg-cm-input px-3 py-2.5 text-cm-primary outline-none focus:border-cm-focus" required maxlength="50" />
@@ -334,34 +254,44 @@
           全平台公开
         </label>
         <div class="flex justify-end gap-2.5">
-          <button type="button" :class="getPanelButtonClasses(false, 'h-[38px] px-[18px]')" @click="closeDialog">取消</button>
-          <button type="submit" :class="getPanelButtonClasses(true, 'h-[38px] px-[18px]')" :disabled="actionLoading">{{ actionLoading ? '提交中...' : '保存' }}</button>
+          <IconButton :icon="Close" label="取消" @click="closeDialog" />
+          <IconButton type="submit" :icon="Check" label="保存" primary :busy="actionLoading" :disabled="actionLoading" />
         </div>
       </form>
-    </div>
+    </el-dialog>
 
-    <div v-if="slicesDialogOpen" class="fixed inset-0 z-[10000] flex items-center justify-center bg-[color-mix(in_srgb,var(--cm-bg-canvas)_72%,transparent)]" @click.self="closeSlicesDialog">
-      <section class="flex max-h-[min(720px,calc(100vh-48px))] w-[min(760px,calc(100vw-32px))] flex-col gap-4 rounded-xl border border-cm-strong bg-cm-panel p-6 text-cm-primary shadow-[0_24px_80px_color-mix(in_srgb,var(--cm-bg-canvas)_45%,transparent)]">
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <h2 class="mb-1.5 mt-0">文件切片</h2>
-            <p class="m-0 text-cm-tertiary">{{ cleanFilename(activeSliceFile?.filename) }}</p>
+    <el-dialog
+      v-model="slicesDialogOpen"
+      class="space-dialog"
+      width="min(760px, calc(100vw - 32px))"
+      :show-close="false"
+      align-center
+      destroy-on-close
+      @closed="resetSlices"
+    >
+      <template #header="{ titleId }">
+        <div class="flex items-center justify-between gap-4">
+          <h2 :id="titleId" class="m-0 min-w-0 truncate" :title="activeSliceFile?.filename">
+            <span class="sr-only">文件切片</span>{{ cleanFilename(activeSliceFile?.filename) }}
+          </h2>
+          <IconButton :icon="Close" label="关闭切片" @click="slicesDialogOpen = false" />
+        </div>
+      </template>
+      <div v-if="slicesLoading" class="p-6 text-center text-cm-tertiary" role="status">
+        <el-icon class="animate-spin" aria-hidden="true"><Loading /></el-icon>
+        <span class="sr-only">加载切片</span>
+      </div>
+      <div v-else-if="!activeSlices.length" class="p-6 text-center text-cm-tertiary">暂无切片</div>
+      <div v-else class="grid min-h-0 gap-2.5 overflow-auto pr-1">
+        <article v-for="(slice, index) in activeSlices" :key="slice.id || index" class="rounded-lg border border-cm-default bg-cm-surface-muted px-3.5 py-3">
+          <div class="mb-2 flex items-center justify-between gap-3">
+            <strong>#{{ slice.index ?? slice.chunk_index ?? slice.slice_index ?? index + 1 }}</strong>
+            <span v-if="slice.score != null" class="text-xs text-cm-accent">{{ formatScore(slice.score) }}</span>
           </div>
-          <button type="button" class="h-[30px] w-[30px] cursor-pointer rounded-md border border-cm-default bg-cm-surface-muted text-cm-secondary transition hover:bg-cm-accent-soft hover:text-cm-heading" @click="closeSlicesDialog">×</button>
-        </div>
-        <div v-if="slicesLoading" class="p-6 text-center text-cm-tertiary">加载切片中...</div>
-        <div v-else-if="!activeSlices.length" class="p-6 text-center text-cm-tertiary">暂无切片</div>
-        <div v-else class="grid min-h-0 gap-2.5 overflow-auto pr-1">
-          <article v-for="(slice, index) in activeSlices" :key="slice.id || index" class="rounded-lg border border-cm-default bg-cm-surface-muted px-3.5 py-3">
-            <div class="mb-2 flex items-center justify-between gap-3">
-              <strong>切片 #{{ slice.index ?? slice.chunk_index ?? slice.slice_index ?? index + 1 }}</strong>
-              <span v-if="slice.score != null" class="text-xs text-cm-accent">{{ formatScore(slice.score) }}</span>
-            </div>
-            <p class="m-0 whitespace-pre-wrap break-words leading-[1.6] text-cm-primary">{{ slice.content || slice.text || slice.chunk || slice.page_content || '无内容' }}</p>
-          </article>
-        </div>
-      </section>
-    </div>
+          <p class="m-0 whitespace-pre-wrap break-words leading-[1.6] text-cm-primary">{{ slice.content || slice.text || slice.chunk || slice.page_content || '无内容' }}</p>
+        </article>
+      </div>
+    </el-dialog>
     <WikiBrowser
       v-if="wikiScope"
       :kb-id="wikiScope.kbId"
@@ -378,7 +308,12 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { DataAnalysis, Files, PriceTag, Timer, Loading, CircleCheck, Box, CircleClose, QuestionFilled } from '@element-plus/icons-vue'
+import {
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Box, ChatDotSquare, Check, CircleCheck, CircleClose,
+  Close, Collection, Delete, Document, Download, EditPen, Files, FolderAdd, Grid, List, Loading,
+  Lock, PriceTag, QuestionFilled, Refresh, RefreshRight, Search, Tickets, Timer, Unlock, UploadFilled,
+} from '@element-plus/icons-vue'
+import IconButton from '../components/IconButton.vue'
 import { useAuthStore } from '../stores/authStore'
 import { useSystemConfigStore } from '../stores/systemConfigStore'
 import {
@@ -420,6 +355,7 @@ const kbTotal = ref(0)
 const selectedDetail = ref(null)
 const selectedKbId = ref(null)
 const kbFilter = ref('')
+const directoryOpen = ref(false)
 const searchQuery = ref('')
 const searchResults = ref([])
 const listLoading = ref(false)
@@ -488,9 +424,14 @@ const KNOWLEDGE_TAG_LABELS = Object.freeze({
   '历史案例': '历史案例',
 })
 
-const channelKnowledgeBases = computed(() => filteredKnowledgeBases.value.filter(isChannelKb))
-const publicKnowledgeBases = computed(() => filteredKnowledgeBases.value.filter((item) => item.is_public && !isChannelKb(item)))
-const privateKnowledgeBases = computed(() => filteredKnowledgeBases.value.filter((item) => !item.is_public && !isChannelKb(item)))
+const directoryGroups = computed(() => {
+  const items = filteredKnowledgeBases.value
+  return [
+    { label: '频道', icon: ChatDotSquare, items: items.filter(isChannelKb) },
+    { label: '公开', icon: Unlock, items: items.filter(item => item.is_public && !isChannelKb(item)) },
+    { label: '私有', icon: Lock, items: items.filter(item => !item.is_public && !isChannelKb(item)) },
+  ].filter(group => group.items.length)
+})
 const kbTotalPages = computed(() => Math.max(1, Math.ceil(kbTotal.value / KB_PAGE_SIZE)))
 const files = computed(() => kbFiles.value)
 const documentTotal = computed(() => kbFileTotal.value)
@@ -515,11 +456,10 @@ const activeChannelTagLabel = computed(() =>
 )
 const channelOverviewCards = computed(() => {
   return [
-    { key: 'all', label: '全部资料', description: '当前频道', count: channelOverviewTotal.value, icon: Files, tag: null },
+    { key: 'all', label: '全部', count: channelOverviewTotal.value, icon: Files, tag: null },
     ...channelOverviewTags.value.map((item, index) => ({
       key: `tag-${index}`,
       label: item.label,
-      description: '知识标签',
       count: item.file_count,
       icon: PriceTag,
       tag: item.tag,
@@ -527,74 +467,18 @@ const channelOverviewCards = computed(() => {
   ]
 })
 
-const getPanelButtonClasses = (primary = false, extra = '') => [
-  'inline-flex cursor-pointer items-center justify-center rounded-lg border text-sm transition disabled:cursor-not-allowed disabled:opacity-55',
-  primary
-    ? 'border-cm-focus bg-cm-accent text-cm-on-accent shadow-cm-glow-soft hover:bg-cm-brand-secondary'
-    : 'border-cm-default bg-cm-surface text-cm-accent hover:border-cm-focus hover:text-cm-heading',
-  extra,
-]
-
 const getKnowledgeItemClasses = (kb) => [
-  'group mb-2 grid min-h-[72px] w-full cursor-pointer grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-lg border p-3 text-left text-inherit transition',
+  'group mb-2 flex w-full items-center rounded-lg border pr-1 transition',
   selectedKbId.value === kb.id
     ? 'border-[color-mix(in_srgb,var(--cm-brand-primary)_62%,transparent)] bg-[color-mix(in_srgb,var(--cm-brand-primary)_18%,transparent)]'
     : 'border-cm-default bg-cm-surface-muted hover:border-[color-mix(in_srgb,var(--cm-brand-primary)_62%,transparent)] hover:bg-[color-mix(in_srgb,var(--cm-brand-primary)_18%,transparent)]',
 ]
 
-const getKnowledgeActionClasses = (danger = false) => [
-  'inline-flex h-[22px] w-[22px] items-center justify-center rounded border-0 bg-transparent transition hover:bg-cm-surface hover:text-cm-heading',
-  danger
-    ? 'text-cm-danger hover:bg-[color-mix(in_srgb,var(--cm-status-danger)_15%,transparent)] hover:text-cm-danger'
-    : 'text-cm-secondary',
-]
-
-const getVisibilityPillClasses = () => [
-  'rounded-[7px] border bg-[color-mix(in_srgb,var(--cm-brand-primary)_12%,transparent)] px-2 py-0.5 text-xs',
-  isSelectedPublic.value
-    ? 'border-[color-mix(in_srgb,var(--cm-brand-primary)_32%,transparent)] text-cm-accent'
-    : 'border-[color-mix(in_srgb,var(--cm-task-personnel)_35%,transparent)] text-[var(--cm-task-personnel)]',
-]
-
-const getSyncPillClasses = () => [
-  'inline-flex flex-none items-center gap-[7px] rounded-md border px-2.5 py-1 text-xs',
-  statusBreakdown.value.processing > 0
-    ? 'border-[color-mix(in_srgb,var(--cm-status-info)_30%,transparent)] bg-[color-mix(in_srgb,var(--cm-status-info)_10%,transparent)] text-cm-info'
-    : 'border-[color-mix(in_srgb,var(--cm-status-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--cm-status-success)_10%,transparent)] text-cm-success',
-]
-
-const getOverviewCardClasses = (card) => [
-  'flex min-h-[76px] min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border p-3 text-left font-inherit text-inherit transition hover:-translate-y-px hover:border-[color-mix(in_srgb,var(--cm-brand-primary)_48%,transparent)] hover:bg-[color-mix(in_srgb,var(--cm-brand-primary)_14%,var(--cm-bg-surface))]',
-  activeChannelTag.value === card.tag
-    ? 'border-[color-mix(in_srgb,var(--cm-brand-primary)_76%,transparent)] bg-[linear-gradient(135deg,color-mix(in_srgb,var(--cm-brand-primary)_20%,transparent),color-mix(in_srgb,var(--cm-brand-secondary)_18%,transparent))] shadow-cm-glow-soft'
-    : 'border-cm-default bg-cm-surface',
-]
-
-const getOverviewIconClasses = (card) => [
-  'flex h-[34px] w-[34px] flex-none items-center justify-center rounded-[7px]',
-  String(card.key).startsWith('tag-')
-    ? 'bg-[color-mix(in_srgb,var(--cm-task-personnel)_10%,transparent)] text-[var(--cm-task-personnel)]'
-    : 'bg-[color-mix(in_srgb,var(--cm-brand-primary)_10%,transparent)] text-cm-accent',
-]
-
-const getDocumentStatusClasses = (status) => {
-  const palette = {
-    pending: 'border-[color-mix(in_srgb,var(--cm-status-warning)_40%,transparent)] text-cm-warning',
-    skipped: 'border-[color-mix(in_srgb,var(--cm-status-warning)_40%,transparent)] text-cm-warning',
-    processing: 'border-[color-mix(in_srgb,var(--cm-status-info)_40%,transparent)] text-cm-info',
-    ready: 'border-[color-mix(in_srgb,var(--cm-status-success)_40%,transparent)] text-cm-success',
-    failed: 'group border-[color-mix(in_srgb,var(--cm-status-danger)_40%,transparent)] text-cm-danger underline decoration-[color-mix(in_srgb,var(--cm-status-danger)_70%,transparent)] decoration-dotted underline-offset-[3px]',
-    muted: 'border-cm-default text-cm-tertiary',
-  }
-  const tone = statusMeta(status).color
-  return [
-    'relative inline-flex items-center gap-1 rounded-[7px] border bg-[color-mix(in_srgb,var(--cm-brand-primary)_12%,transparent)] px-2 py-0.5 text-xs',
-    palette[tone] || palette.muted,
-  ]
-}
-
-const getDocumentActionButtonClasses = () =>
-  'size-[30px] cursor-pointer rounded-lg border border-cm-default bg-cm-surface text-cm-accent transition hover:border-cm-focus hover:text-cm-heading max-[640px]:size-9'
+const statusCounts = computed(() => [
+  { label: '已完成', count: statusBreakdown.value.completed, icon: CircleCheck, tone: 'text-cm-success' },
+  { label: '处理中', count: statusBreakdown.value.processing, icon: Loading, tone: 'text-cm-info' },
+  { label: '失败', count: statusBreakdown.value.failed, icon: CircleClose, tone: 'text-cm-danger' },
+])
 
 const getPaginationButtonClasses = (active = false) => [
   'h-[30px] min-w-8 cursor-pointer rounded-md border px-2.5 text-cm-accent transition disabled:cursor-not-allowed disabled:opacity-55',
@@ -891,7 +775,7 @@ async function loadKnowledgeFiles(id, page = 1, options = {}) {
 
 async function runSearch() {
   const query = searchQuery.value.trim()
-  if (!query || !selectedKbId.value) return
+  if (!query || !selectedKbId.value || searchLoading.value) return
   searchLoading.value = true
   try {
     const data = await searchKnowledge({ query, kb_id: String(selectedKbId.value) })
@@ -1019,7 +903,7 @@ async function uploadFiles(fileList) {
 
 function handleDrop(event) {
   isDragging.value = false
-  uploadFiles(event.dataTransfer?.files)
+  if (!actionLoading.value) uploadFiles(event.dataTransfer?.files)
 }
 
 function handleFilePicked(event) {
@@ -1109,8 +993,7 @@ async function openSlicesDialog(file) {
   }
 }
 
-function closeSlicesDialog() {
-  slicesDialogOpen.value = false
+function resetSlices() {
   activeSliceFile.value = null
   activeSlices.value = []
 }
@@ -1159,17 +1042,17 @@ function formatSize(size) {
 function statusMeta(status) {
   switch (Number(status)) {
     case 0:
-      return { text: '待处理', color: 'pending', icon: Timer }
+      return { text: '待处理', color: 'text-cm-warning', icon: Timer }
     case 2:
-      return { text: '处理中', color: 'processing', icon: Loading }
+      return { text: '处理中', color: 'text-cm-info', icon: Loading }
     case 1:
-      return { text: '已完成', color: 'ready', icon: CircleCheck }
+      return { text: '已完成', color: 'text-cm-success', icon: CircleCheck }
     case 3:
-      return { text: '不解析', color: 'skipped', icon: Box }
+      return { text: '不解析', color: 'text-cm-warning', icon: Box }
     case -1:
-      return { text: '处理失败', color: 'failed', icon: CircleClose }
+      return { text: '处理失败', color: 'text-cm-danger', icon: CircleClose }
     default:
-      return { text: '未知', color: 'muted', icon: QuestionFilled }
+      return { text: '未知', color: 'text-cm-tertiary', icon: QuestionFilled }
   }
 }
 
@@ -1217,7 +1100,7 @@ function failureLogTitle(file) {
 
 function formatScore(score) {
   const value = Number(score || 0)
-  return `匹配度 ${(value * 100).toFixed(1)}`
+  return `${(value * 100).toFixed(1)}%`
 }
 
 onMounted(async () => {

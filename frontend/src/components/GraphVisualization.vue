@@ -4,6 +4,8 @@ import { api } from '../api.js'
 import { theme } from '../theme.js'
 import { entityColor, entityLabel, relationLabel } from '../graphTypes.js'
 import { coreGraph, neighborsOf, neighborPage } from '../graphView.js'
+import { FilterX, Focus, RefreshCw, Tag } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import GraphIcon from './GraphIcon.vue'
 import GraphCanvas from './GraphCanvas.vue'
 import EntityDetail from './EntityDetail.vue'
@@ -294,45 +296,47 @@ watch(() => [props.kbId, props.fileId, props.query, props.entityType, props.maxN
     <div v-if="allNodes.length" class="graph-toolbar">
       <label class="graph-search">
         <GraphIcon name="search" />
-        <input v-model="searchQuery" type="search" aria-label="搜索图谱中的实体" placeholder="搜索实体名称" />
+        <input v-model="searchQuery" type="search" aria-label="搜索图谱中的实体" placeholder="搜索实体" />
       </label>
       <button type="button" class="graph-tool filter-button" data-graph-panel="filters"
         :class="{ active: panel === 'filters' || activeFilterCount }"
-        :aria-expanded="panel === 'filters'" aria-label="筛选" @click="togglePanel('filters')">
-        <GraphIcon name="filter" /><span>筛选</span>
+        :aria-expanded="panel === 'filters'" aria-label="筛选" title="筛选" @click="togglePanel('filters')">
+        <GraphIcon name="filter" />
         <b v-if="activeFilterCount">{{ activeFilterCount }}</b>
       </button>
       <button type="button" class="graph-tool" aria-label="重置" title="重置图谱并重新加载" @click="reload">
         <GraphIcon name="reset" />
       </button>
-      <button v-if="filtered" type="button" class="graph-clear" @click="resetFilters">清除筛选</button>
+      <IconButton v-if="filtered" :icon="FilterX" class="graph-clear" label="清除筛选" @click="resetFilters" />
       <div v-if="overview" class="graph-scope" role="group" aria-label="图谱范围">
         <button type="button" :aria-pressed="!showAll && !focused" @click="changeView(false)"
-          :title="overview.nodes.length + ' 个实体 · ' + overview.edges.length + ' 条关系'">
-          核心节点 <span>{{ overview.nodes.length }}</span>
+          :aria-label="`核心节点 ${overview.nodes.length}`"
+          :title="`核心节点 · ${overview.nodes.length} 个实体 · ${overview.edges.length} 条关系`">
+          <Focus :size="16" aria-hidden="true" /><span>{{ overview.nodes.length }}</span>
         </button>
-        <button type="button" :aria-pressed="showAll && !focused" @click="changeView(true)">
-          {{ truncated ? '已加载' : '全图' }} <span>{{ nodes.length }}</span>
+        <button type="button" :aria-pressed="showAll && !focused" @click="changeView(true)"
+          :aria-label="`${truncated ? '已加载' : '全图'} ${nodes.length}`"
+          :title="truncated ? '已加载的节点' : '全图'">
+          <GraphIcon name="graph" /><span>{{ nodes.length }}</span>
         </button>
       </div>
-      <button type="button" class="label-switch" role="switch" :aria-checked="labelsVisible"
-        :title="focused ? '显示直接关联的关系名称' : '显示图中的关系名称和方向'"
+      <button type="button" class="graph-tool graph-label-toggle" role="switch" :aria-checked="labelsVisible"
+        :class="{ active: labelsVisible }" aria-label="关系标签"
+        :title="labelsVisible ? '隐藏关系标签' : '显示关系标签'"
         :disabled="!visible.edges.length" @click="toggleLabels">
-        关系标签<span aria-hidden="true"></span>
+        <Tag :size="17" aria-hidden="true" />
       </button>
     </div>
 
     <section v-if="panel === 'filters' || panel === 'legend'" class="graph-popover graph-filters" :class="{ above: panel === 'legend' }">
       <header>
         <h4>{{ panel === 'filters' ? '筛选图谱' : '图例' }}</h4>
-        <button v-if="filtered" type="button" class="graph-clear" @click="resetFilters">清除筛选</button>
-        <button type="button" class="graph-action" aria-label="收起面板" @click="closePanel"><GraphIcon name="close" /></button>
+        <IconButton v-if="filtered" :icon="FilterX" class="graph-clear" label="清除筛选" @click="resetFilters" />
+        <button type="button" class="graph-action" aria-label="收起面板" title="收起面板" @click="closePanel"><GraphIcon name="close" /></button>
       </header>
       <template v-if="panel === 'legend'">
-        <p class="graph-hint">较大的节点表示连接较多的实体，虚线圈表示展开后发现的关联实体。</p>
         <button type="button" role="switch" class="label-switch" :aria-checked="colorByType"
-          @click="colorByType = !colorByType">按实体类型着色<span aria-hidden="true"></span></button>
-        <p class="graph-hint">{{ colorByType ? '颜色对应下方的实体类型。' : '使用首页配色，按节点所在区域区分颜色。' }}</p>
+          @click="colorByType = !colorByType">按类型着色<span aria-hidden="true"></span></button>
       </template>
       <h5>实体类型</h5>
       <div class="graph-chips">
@@ -353,7 +357,7 @@ watch(() => [props.kbId, props.fileId, props.query, props.entityType, props.maxN
     </section>
     <div v-if="truncated || filtered || (loadError && allNodes.length)" class="graph-notice" role="status">
       <span v-if="loadError" class="graph-failure">{{ loadError }}</span>
-      <span v-if="truncated">当前展示部分图谱</span>
+      <span v-if="truncated">部分图谱</span>
       <span>{{ visible.nodes.length }} 个实体 · {{ visible.edges.length }} 条关系</span>
     </div>
 
@@ -370,36 +374,35 @@ watch(() => [props.kbId, props.fileId, props.query, props.entityType, props.maxN
         <h3 v-if="loading">正在加载知识图谱…</h3>
         <template v-else-if="loadError">
           <h3>{{ loadError }}</h3>
-          <button type="button" class="secondary-button" @click="reload">重新加载</button>
+          <IconButton :icon="RefreshCw" label="重新加载" class="secondary-button" @click="reload" />
         </template>
         <template v-else-if="filtered">
-          <h3>没有匹配的实体</h3>
-          <button type="button" class="secondary-button" @click="resetFilters">清除筛选</button>
+          <h3>无匹配实体</h3>
+          <IconButton :icon="FilterX" label="清除筛选" class="secondary-button" @click="resetFilters" />
         </template>
         <template v-else>
           <h3>暂无图谱数据</h3>
-          <p>开启图谱构建并解析文档后，实体和关系会显示在这里。</p>
         </template>
       </div>
 
       <aside v-if="selectedNode || selectedEdge" ref="inspector" class="graph-inspector" tabindex="-1" aria-live="polite">
         <header>
-          <button v-if="selectedEdge && selectedNode" class="graph-action" type="button" aria-label="返回节点详情" @click="inspector.focus(); selectedEdge = null">
+          <button v-if="selectedEdge && selectedNode" class="graph-action" type="button" aria-label="返回节点详情" title="返回节点详情" @click="inspector.focus(); selectedEdge = null">
             <GraphIcon name="incoming" />
           </button>
           <h4>{{ selectedEdge ? '关系来源' : focused ? '直接关联' : '节点详情' }}</h4>
           <template v-if="!selectedEdge && pages > 1">
-            <button type="button" class="graph-action" aria-label="上一组关联" :disabled="!page" @click="page--">
+            <button type="button" class="graph-action" aria-label="上一组关联" title="上一组关联" :disabled="!page" @click="page--">
               <GraphIcon name="incoming" />
             </button>
             <span class="graph-page tabular-nums" :aria-label="'第 ' + (page + 1) + ' 组，共 ' + pages + ' 组'">
               {{ page + 1 }} / {{ pages }}
             </span>
-            <button type="button" class="graph-action" aria-label="下一组关联" :disabled="page === pages - 1" @click="page++">
+            <button type="button" class="graph-action" aria-label="下一组关联" title="下一组关联" :disabled="page === pages - 1" @click="page++">
               <GraphIcon name="outgoing" />
             </button>
           </template>
-          <button type="button" class="graph-action" :aria-label="selectedEdge ? '关闭证据卡片' : '关闭节点详情'" @click="clearSelection">
+          <button type="button" class="graph-action" :aria-label="selectedEdge ? '关闭证据卡片' : '关闭节点详情'" title="关闭" @click="clearSelection">
             <GraphIcon name="close" />
           </button>
         </header>
@@ -411,9 +414,9 @@ watch(() => [props.kbId, props.fileId, props.query, props.entityType, props.maxN
           </div>
           <p v-if="evidenceLoading" class="graph-hint">正在加载来源…</p>
           <p v-else-if="evidenceError" class="graph-failure">{{ evidenceError }}
-            <button type="button" class="graph-clear" @click="selectEdge(selectedEdge, true)">重试</button>
+            <IconButton :icon="RefreshCw" label="重试" class="compact" @click="selectEdge(selectedEdge, true)" />
           </p>
-          <p v-else-if="!edgeEvidence.length" class="graph-hint">暂无原文证据，旧图谱需要重新构建才能补充来源。</p>
+          <p v-else-if="!edgeEvidence.length" class="graph-hint">暂无原文证据</p>
           <article v-for="(item, i) in edgeEvidence" :key="i" class="graph-quote">
             <h5><GraphIcon name="file" />{{ item.filename }}</h5>
             <blockquote>{{ item.context }}</blockquote>
@@ -426,7 +429,7 @@ watch(() => [props.kbId, props.fileId, props.query, props.entityType, props.maxN
             <dt>实体 ID</dt><dd>{{ selectedNode.id }}</dd>
             <template v-if="selectedNode.entity.file_id"><dt>文件 ID</dt><dd>{{ selectedNode.entity.file_id }}</dd></template>
           </dl>
-          <button type="button" class="graph-details-link" @click="detailId = selectedNode.id">查看实体详情 <GraphIcon name="outgoing" /></button>
+          <button type="button" class="graph-details-link" @click="detailId = selectedNode.id">实体详情 <GraphIcon name="outgoing" /></button>
           <h5 class="graph-neighbor-heading">
             <template v-if="pages > 1">本组关系 <b>{{ connections.length }} / {{ focused.edges.length }}</b></template>
             <template v-else>当前关系 <b>{{ connections.length }}</b></template>
@@ -446,7 +449,7 @@ watch(() => [props.kbId, props.fileId, props.query, props.entityType, props.maxN
       <div class="graph-legend">
         <button type="button" class="graph-action" data-graph-panel="legend" :aria-expanded="panel === 'legend'"
           aria-label="图例" title="图例" @click="togglePanel('legend')">
-          <GraphIcon name="layers" /><span>图例</span>
+          <GraphIcon name="layers" />
         </button>
         <button v-for="item in availableEntityTypes.slice(0, 5)" :key="item.type"
           class="legend-type" type="button" :aria-pressed="selectedEntityTypes.includes(item.type)"
@@ -454,7 +457,7 @@ watch(() => [props.kbId, props.fileId, props.query, props.entityType, props.maxN
           <i v-if="colorByType" class="graph-dot" :style="{ color: color(item.type) }"></i>{{ item.label }}
           <span v-if="!colorByType" class="tabular-nums">{{ item.count }}</span>
         </button>
-        <button v-if="availableEntityTypes.length > 5" data-graph-panel type="button" aria-label="更多实体类型"
+        <button v-if="availableEntityTypes.length > 5" data-graph-panel type="button" aria-label="更多实体类型" title="更多实体类型"
           class="graph-more" @click="togglePanel('legend')">+{{ availableEntityTypes.length - 5 }}</button>
       </div>
 
@@ -473,7 +476,7 @@ watch(() => [props.kbId, props.fileId, props.query, props.entityType, props.maxN
     <section v-if="panel === 'help'" class="graph-popover graph-guide">
       <header>
         <h4>操作提示</h4>
-        <button type="button" class="graph-action" aria-label="关闭操作提示" @click="closePanel"><GraphIcon name="close" /></button>
+        <button type="button" class="graph-action" aria-label="关闭操作提示" title="关闭操作提示" @click="closePanel"><GraphIcon name="close" /></button>
       </header>
       <dl>
         <template v-if="overview">

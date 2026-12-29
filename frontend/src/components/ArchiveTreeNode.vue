@@ -1,4 +1,6 @@
 <script setup>
+import { Download, FileText, Folder, FolderOpen } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 const props = defineProps({
   node: { type: Object, required: true },
   level: { type: Number, default: 0 },
@@ -33,34 +35,30 @@ const formatSize = (bytes) => {
       v-for="child in sortedChildren(node)"
       :key="child.path"
     >
-      <!-- 目录 -->
-      <div
+      <button
         v-if="child.isDir"
-        class="archive-row flex items-center gap-2 py-1.5 px-2 hover:bg-slate-50 rounded cursor-pointer select-none"
+        type="button"
+        class="archive-row flex w-full items-center gap-2 py-1.5 px-2 hover:bg-slate-50 rounded"
         :style="{ '--depth': level }"
+        :aria-expanded="isExpanded(child.path)"
         @click="$emit('toggle', child.path)"
       >
-        <span class="text-amber-500 text-sm">{{ isExpanded(child.path) ? '▾' : '▸' }}</span>
-        <span class="text-sm text-slate-700">{{ child.name }}</span>
-      </div>
+        <component :is="isExpanded(child.path) ? FolderOpen : Folder" :size="16" class="text-amber-500 shrink-0" aria-hidden="true" />
+        <span class="text-sm text-slate-700 truncate" :title="child.name">{{ child.name }}</span>
+      </button>
 
-      <!-- 文件 -->
-      <div
-        v-else
-        class="archive-row flex items-center gap-2 py-1.5 px-2 hover:bg-slate-50 rounded cursor-pointer group"
-        :style="{ '--depth': level }"
-      >
-        <span class="text-slate-400 text-sm">FILE</span>
-        <span class="text-sm text-slate-700 flex-1 truncate">{{ child.name }}</span>
-        <span class="text-xs text-slate-400 mr-2">{{ formatSize(child.size) }}</span>
-        <button
-          @click.stop="$emit('download', child.path)"
+      <div v-else class="archive-row flex items-center gap-2 py-1.5 px-2 hover:bg-slate-50 rounded" :style="{ '--depth': level }">
+        <FileText :size="16" class="text-slate-500 shrink-0" aria-hidden="true" />
+        <span class="text-sm text-slate-700 flex-1 truncate" :title="child.name">{{ child.name }}</span>
+        <span class="text-xs text-slate-500">{{ formatSize(child.size) }}</span>
+        <IconButton
+          :icon="Download"
+          :label="`下载 ${child.name}`"
+          class="compact"
+          :busy="downloading.has(child.path)"
           :disabled="downloading.has(child.path)"
-          class="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-emerald-500 hover:bg-emerald-50 rounded transition-all text-xs"
-          title="下载"
-        >
-          {{ downloading.has(child.path) ? '…' : '↓' }}
-        </button>
+          @click.stop="$emit('download', child.path)"
+        />
       </div>
 
       <!-- 递归渲染子目录 -->

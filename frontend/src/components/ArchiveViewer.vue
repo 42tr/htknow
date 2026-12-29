@@ -1,4 +1,6 @@
 <script setup>
+import { LoaderCircle, LockKeyhole, LockKeyholeOpen, RefreshCw } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import { ref, computed, watch } from 'vue'
 import { api } from '../api'
 import { archiveFormat } from '../archiveFormat'
@@ -171,53 +173,43 @@ watch(
 
 <template>
   <BaseModal
-    :title="`压缩文件内容${archiveLabel ? ` (${archiveLabel})` : ''}`"
+    :title="`压缩包${archiveLabel ? ` (${archiveLabel})` : ''}`"
     :subtitle="file.filename"
     size="lg"
     @close="emit('close')"
   >
     <div class="p-5">
-      <div v-if="loading" class="flex items-center justify-center py-12">
-        <div class="animate-spin w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full mr-3"></div>
-        <span class="text-slate-500">{{ needsPassword ? '正在解压...' : '正在加载...' }}</span>
+      <div v-if="loading" class="flex justify-center py-12" role="status" :aria-label="needsPassword ? '解压中' : '加载中'">
+        <LoaderCircle class="animate-spin" aria-hidden="true" />
       </div>
 
       <div v-else-if="needsPassword" class="py-8 px-4">
-        <div class="text-center mb-6">
-          <h4 class="text-lg font-medium text-slate-700 mb-1">压缩文件已加密</h4>
-          <p class="text-sm text-slate-400">请输入解压密码以浏览或下载内容</p>
-        </div>
+        <LockKeyhole class="mx-auto mb-4 text-slate-500" aria-label="压缩文件已加密" />
         <div class="max-w-xs mx-auto">
-          <p v-if="pendingDownloadPath" class="mb-2 text-sm text-blue-600 text-center">
-            输入密码后继续下载：{{ pendingDownloadPath.split('/').pop() }}
-          </p>
-          <input
-            v-model="password"
-            type="password"
-            placeholder="输入密码..."
-            class="w-full px-4 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 mb-3 text-sm"
-            @keyup.enter="handlePasswordSubmit"
-          />
-          <button type="button" class="primary-button w-full" @click="handlePasswordSubmit">
-            确认解压
-          </button>
+          <p v-if="pendingDownloadPath" class="mb-2 text-sm text-blue-600 text-center">{{ pendingDownloadPath.split('/').pop() }}</p>
+          <form class="flex items-center gap-2" @submit.prevent="handlePasswordSubmit">
+            <input
+              v-model="password"
+              type="password"
+              aria-label="解压密码"
+              placeholder="解压密码"
+              class="w-full px-4 py-2.5 border border-slate-200 rounded-xl text-sm"
+            />
+            <IconButton :icon="LockKeyholeOpen" label="确认解压" type="submit" class="primary-button" />
+          </form>
           <p v-if="error" role="alert" class="mt-2 text-sm text-red-600 text-center">{{ error }}</p>
         </div>
       </div>
 
       <div v-else-if="error" class="py-8 text-center">
         <p class="text-red-600 text-sm">{{ error }}</p>
-        <button type="button" class="secondary-button mt-4" @click="extractArchive">
-          重试
-        </button>
+        <IconButton :icon="RefreshCw" class="secondary-button mt-4" label="重试" @click="extractArchive" />
       </div>
 
       <div v-else-if="entries.length > 0">
         <div class="mb-2 px-2 text-xs text-slate-400 flex items-center justify-between">
-          <span>共 {{ entries.filter((e) => !e.is_directory).length }} 个文件</span>
-          <button type="button" class="text-blue-600 hover:underline" @click="extractArchive">
-            重新解压
-          </button>
+          <span>{{ entries.filter((e) => !e.is_directory).length }} 个文件</span>
+          <IconButton :icon="RefreshCw" class="compact" label="重新解压" @click="extractArchive" />
         </div>
         <div class="border border-slate-100 rounded-xl overflow-hidden">
           <ArchiveTreeNode

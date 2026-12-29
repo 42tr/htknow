@@ -32,7 +32,7 @@ function subject() {
       searchImage: async (...args) => { calls.push(['image', ...args]); return [] },
     },
   }
-  vm.runInNewContext(`${source}\nglobalThis.subject = { query, handleSearch, handleSubmit, handleKeydown, imageFile, handlePaste, handleImageInputChange, handleDrop, clearImage, imagePreview, canSubmit };`, sandbox)
+  vm.runInNewContext(`${source}\nglobalThis.subject = { query, handleSearch, handleSubmit, handleKeydown, imageFile, handlePaste, handleImageInputChange, handleDrop, clearImage, imagePreview, canSubmit, history, showHistory, clearHistory };`, sandbox)
   return { ...sandbox.subject, ...sandbox.exposed, calls, events, wiki, revoked, unmount }
 }
 
@@ -175,4 +175,21 @@ test('graph selection drafts a scoped question without submitting it', () => {
   assert.equal(s.scopeId.value, 7)
   assert.equal(s.events.length, 0)
   assert.equal(s.calls.length, 0)
+})
+
+test('history is opt-in, keeps recent queries unique and closes on search, chat or clear', async () => {
+  const s = subject()
+  for (const term of ['规范', '产品', ' 规范 ']) {
+    s.query.value = term
+    await s.handleSearch()
+    assert.equal(s.showHistory.value, false)
+  }
+  assert.deepEqual([...s.history.value], ['规范', '产品'])
+  s.showHistory.value = true
+  s.handleSubmit()
+  assert.equal(s.showHistory.value, false)
+  s.showHistory.value = true
+  s.clearHistory()
+  assert.equal(s.history.value.length, 0)
+  assert.equal(s.showHistory.value, false)
 })

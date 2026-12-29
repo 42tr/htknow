@@ -1,5 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { X } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import { nextModalZIndex, vDialog } from '../dialog'
 
 const props = defineProps({
@@ -75,15 +77,12 @@ const requestClose = () => {
           </div>
           <div class="base-modal-header-actions">
             <slot name="header-actions" />
-            <button
-              type="button"
-              class="plain-button"
+            <IconButton
+              :icon="X"
               :disabled="closeDisabled"
-              :aria-label="`关闭${title || '对话框'}`"
+              :label="`关闭${title || '对话框'}`"
               @click="requestClose"
-            >
-              ✕
-            </button>
+            />
           </div>
         </header>
 

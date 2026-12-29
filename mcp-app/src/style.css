@@ -342,6 +342,21 @@
   --el-text-color-primary: var(--cm-text-heading);
   --el-text-color-regular: var(--cm-text-primary);
 }
+.space-dialog.el-dialog {
+  --el-dialog-border-radius: 16px;
+  --el-dialog-padding-primary: 22px;
+  max-height: 90dvh;
+  overflow: auto;
+  border: 1px solid var(--cm-border-default);
+}
+.space-delete:is(:hover, :focus-visible) {
+  color: var(--cm-status-danger);
+  background: color-mix(in srgb, var(--cm-status-danger) 12%, transparent);
+}
+button:focus-visible {
+  outline: 2px solid var(--cm-brand-primary);
+  outline-offset: 1px;
+}
 .space-heading {
   border-radius: 18px;
   background: radial-gradient(circle at 80% 10%, var(--cm-brand-glow), transparent 32%),

@@ -10,6 +10,7 @@ export function wikiStatusInfo(file) {
   const state = states[file.wiki_status]
   if (!state) return null
   let text = state[0]
+  let percent = null
   if (file.wiki_status === 'running') {
     const stages = {
       extracting: '提取条目', citations: '关联原文切片',
@@ -19,7 +20,6 @@ export function wikiStatusInfo(file) {
     if (stage) {
       text += ' · ' + stage
       const { wiki_completed: completed, wiki_total: total } = file
-      let percent = null
       if (file.wiki_stage === 'extracting') percent = 5
       else if (file.wiki_stage === 'citations' && Number.isInteger(completed) && Number.isInteger(total) && total > 0) percent = 5 + Math.round(25 * Math.min(completed / total, 1))
       else if (file.wiki_stage === 'summary') percent = 30
@@ -33,7 +33,7 @@ export function wikiStatusInfo(file) {
       }
     }
   }
-  return { text, color: state[1], icon: state[2] }
+  return { text, color: state[1], icon: state[2], percent }
 }
 
 export function fileStatusText(file) {

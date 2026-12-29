@@ -6,6 +6,8 @@ import { api } from '../api'
 import { vDialog } from '../dialog'
 import { conversationHistory, citationExtension } from '../chatStream.js'
 import { formatScore } from '../relevance.js'
+import { Check, CircleStop, Copy, RefreshCw } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import FileDetail from './FileDetail.vue'
 import WikiBrowser from './WikiBrowser.vue'
 
@@ -75,7 +77,7 @@ const ask = async ({ question, kbId }) => {
   const scope = kbId ?? null
   if (turns.value.length && turns.value.at(-1).scope !== scope) {
     clear()
-    notice.value = '已切换知识库，开始新的对话。'
+    notice.value = '已切换知识库'
   }
   const messages = conversationHistory(turns.value, scope)
   const turn = { question: question.trim(), answer: '', sources: [], scope, complete: false, error: '', stopped: false, truncated: false }
@@ -154,15 +156,15 @@ const retry = async (turn) => {
   await ask({ question, kbId })
 }
 onBeforeUnmount(() => { generation++; sourceRequest++; controller?.abort() })
-defineExpose({ ask })
+defineExpose({
+  ask,
+  clear,
+  get hasTurns() { return turns.value.length > 0 },
+})
 </script>
 
 <template>
   <section class="chat-panel mx-auto max-w-4xl" aria-label="知识库对话">
-    <div v-if="turns.length" class="flex justify-between items-center py-2">
-      <span class="text-xs text-slate-400">对话仅保留在当前页面，刷新后清空</span>
-      <button type="button" class="plain-button text-xs" @click="clear">新对话</button>
-    </div>
     <p v-if="notice" class="text-sm text-slate-500 mb-2">{{ notice }}</p>
     <div ref="scrollBox" class="chat-messages">
       <article v-for="(turn, index) in turns" :key="index" class="chat-turn">
@@ -180,10 +182,13 @@ defineExpose({ ask })
             <span>{{ stage }}</span>
           </div>
           <p v-if="turn.error" role="alert" class="text-red-600 text-sm py-2">{{ turn.error }}</p>
-          <p v-if="turn.stopped" class="text-slate-500 text-sm py-2">已停止生成，以上回答可能不完整。</p>
-          <p v-if="turn.truncated" class="text-amber-700 text-sm py-2">回答达到长度上限，请缩小问题范围后重试。</p>
+          <p v-if="turn.stopped" class="text-slate-500 text-sm py-2">已停止生成</p>
+          <p v-if="turn.truncated" class="text-amber-700 text-sm py-2">回答已达长度上限</p>
           <details v-if="turn.sources.length" class="chat-sources">
-            <summary>参考资料 · {{ turn.sources.length }} 条（{{ turn.answer ? '点击回答中的编号查看原文' : '点击资料查看详情' }}）</summary>
+            <summary>
+              来源 · {{ turn.sources.length }}
+              <span class="sr-only">{{ turn.answer ? '点击回答中的编号查看原文' : '点击资料查看详情' }}</span>
+            </summary>
             <div class="chat-sources-list">
               <button v-for="source in turn.sources" :key="source.id" type="button" class="chat-source" @click="openSource(source)">
                 <div class="chat-source-head">
@@ -201,28 +206,26 @@ defineExpose({ ask })
             </div>
           </details>
           <div v-if="!busy || index !== turns.length - 1" class="chat-turn-actions">
-            <button
+            <IconButton
               v-if="turn.answer"
-              type="button"
-              class="plain-button text-xs"
+              class="compact"
+              :icon="copiedIndex === index ? Check : Copy"
+              :label="copiedIndex === index ? '已复制' : '复制回答'"
               @click="copyAnswer(turn, index)"
-            >
-              {{ copiedIndex === index ? '已复制 ✓' : '复制回答' }}
-            </button>
-            <button
+            />
+            <IconButton
               v-if="!busy && index === turns.length - 1"
-              type="button"
-              class="plain-button text-xs"
+              class="compact"
+              :icon="RefreshCw"
+              label="重新生成"
               @click="retry(turn)"
-            >
-              重新生成
-            </button>
+            />
           </div>
         </div>
       </article>
     </div>
     <div v-if="busy" class="flex justify-center mt-3">
-      <button type="button" class="secondary-button button-sm" @click="stop">停止生成</button>
+      <IconButton :icon="CircleStop" class="secondary-button" label="停止生成" @click="stop" />
     </div>
     <p v-if="sourceError" role="alert" class="text-red-600 text-sm mt-2">{{ sourceError }}</p>
     <WikiBrowser v-if="selectedWiki" :kb-id="selectedWiki.wiki.page.kb_id" :initial-slug="selectedWiki.wiki.page.slug" @locate-file="openWikiFile" @close="selectedWiki = null" />

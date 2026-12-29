@@ -1,4 +1,6 @@
 <script setup>
+import { LoaderCircle, UserMinus, UserPlus } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import { ref, watch } from 'vue'
 import { api } from '../api'
 import { confirmDialog, toast } from '../feedback'
@@ -99,24 +101,23 @@ watch(
   <BaseModal
     :show="show"
     :title="`「${kb.name || '知识库'}」权限管理`"
-    subtitle="管理可访问或编辑该知识库的成员"
     size="md"
     @close="emit('close')"
   >
     <div class="p-6 space-y-4">
-      <p class="text-sm text-slate-500">
-        创建者：<span class="font-medium text-slate-700">{{ kb.user_id || '-' }}</span>
+      <p v-if="kb.user_id" class="text-sm text-slate-500 break-all">
+        创建者 <span class="font-medium text-slate-700">{{ kb.user_id }}</span>
         <span class="ml-2 px-2 py-0.5 text-xs rounded-full bg-purple-50 text-purple-600 border border-purple-200">
           管理员
         </span>
       </p>
 
       <div class="bg-slate-50 rounded-xl p-4">
-        <label class="block text-sm font-medium text-slate-700 mb-2">添加成员</label>
         <div class="flex flex-wrap sm:flex-nowrap gap-2">
           <input
             v-model="newUserId"
             type="text"
+            aria-label="用户 ID"
             placeholder="用户 ID"
             class="flex-1 min-w-[140px] px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             @keyup.enter="addPermission"
@@ -130,23 +131,16 @@ watch(
               {{ opt.label }}
             </option>
           </select>
-          <button
-            type="button"
-            class="primary-button button-sm"
-            :disabled="saving"
-            @click="addPermission"
-          >
-            {{ saving ? '添加中...' : '添加' }}
-          </button>
+          <IconButton :icon="UserPlus" label="添加成员" class="primary-button" :disabled="saving" :busy="saving" @click="addPermission" />
         </div>
       </div>
 
       <p v-if="error" role="alert" class="inline-error">{{ error }}</p>
 
       <div class="max-h-64 overflow-y-auto">
-        <div v-if="loading" class="text-center py-6 text-sm text-slate-500">加载中...</div>
+        <div v-if="loading" role="status" aria-label="加载中" class="py-6"><LoaderCircle class="animate-spin mx-auto" aria-hidden="true" /></div>
         <div v-else-if="permissions.length === 0" class="text-center py-6 text-sm text-slate-400">
-          暂无其他成员权限
+          暂无其他成员
         </div>
         <div v-else class="space-y-2">
           <div
@@ -163,17 +157,12 @@ watch(
                 <p class="text-xs text-slate-500">{{ permissionLabel(perm.permission) }}</p>
               </div>
             </div>
-            <button
-              type="button"
-              class="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all"
-              :aria-label="`移除 ${perm.user_id} 权限`"
-              title="移除权限"
+            <IconButton
+              :icon="UserMinus"
+              class="danger"
+              :label="`移除 ${perm.user_id} 权限`"
               @click="removePermission(perm.user_id)"
-            >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-              </svg>
-            </button>
+            />
           </div>
         </div>
       </div>

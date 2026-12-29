@@ -1,4 +1,6 @@
 <script setup>
+import { X } from '@lucide/vue'
+import IconButton from './IconButton.vue'
 import { vDialog } from '../dialog'
 import { activeConfirm, dismissToast, resolveConfirm, toasts } from '../feedback'
 </script>
@@ -20,14 +22,7 @@ import { activeConfirm, dismissToast, resolveConfirm, toasts } from '../feedback
         :role="item.type === 'error' ? 'alert' : 'status'"
       >
         <span class="toast-message">{{ item.message }}</span>
-        <button
-          type="button"
-          class="toast-close"
-          aria-label="关闭通知"
-          @click="dismissToast(item.id)"
-        >
-          ✕
-        </button>
+        <IconButton :icon="X" label="关闭通知" class="compact" @click="dismissToast(item.id)" />
       </div>
     </div>
 

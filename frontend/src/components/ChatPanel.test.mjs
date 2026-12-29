@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { compile, createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
+import { RefreshCw } from '@lucide/vue'
 import { conversationHistory } from '../chatStream.js'
 import { formatScore } from '../relevance.js'
 
@@ -69,11 +70,12 @@ test('the reference list shows file and Wiki relevance even if verification fail
     render: compile(template),
     setup: () => ({
       turns: s.turns.value, busy: false, notice: '', selectedWiki: null, selectedFile: null,
-      sourceError: '', clear: s.clear, render: () => '', formatScore,
+      sourceError: '', render: () => '', formatScore, RefreshCw,
     }),
   })
   app.component('WikiBrowser', { render: () => null })
   app.component('FileDetail', { render: () => null })
+  app.component('IconButton', { render: () => null })
   app.directive('dialog', {})
   const html = await renderToString(app)
   const text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
