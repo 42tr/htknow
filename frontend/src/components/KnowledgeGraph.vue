@@ -2,6 +2,9 @@
 import { ref, computed, watch } from 'vue'
 import { vDialog } from '../dialog'
 import { api } from '../api.js'
+import { entityColor, entityLabel } from '../graphTypes.js'
+import { theme } from '../theme.js'
+import GraphIcon from './GraphIcon.vue'
 import EntityDetail from './EntityDetail.vue'
 import GraphVisualization from './GraphVisualization.vue'
 
@@ -14,21 +17,6 @@ const props = defineProps({
 })
 const emit = defineEmits(['close'])
 
-const entityTypeMap = {
-  person: { label: '人物' },
-  organization: { label: '组织' },
-  location: { label: '地点' },
-  date: { label: '日期' },
-  product: { label: '产品' },
-  technology: { label: '技术' },
-  concept: { label: '概念' },
-  api: { label: 'API' },
-  document: { label: '文档' },
-  chapter: { label: '章节' },
-  table: { label: '表格' },
-  image: { label: '图片' },
-}
-
 const entities = ref([])
 const stats = ref(null)
 const loading = ref(false)
@@ -37,7 +25,7 @@ const entityError = ref('')
 const searchQuery = ref('')
 const selectedEntityType = ref('')
 const selectedEntity = ref(null)
-const showEntityDetail = ref(false)
+const revision = ref(0)
 const viewMode = ref('graph')
 const fullscreen = ref(false)
 
@@ -45,12 +33,12 @@ const entityTypes = computed(() =>
   Object.entries(stats.value?.entity_types || {}).map(([type, count]) => ({
     type,
     count,
-    label: entityTypeMap[type]?.label || type,
-  })),
+    label: entityLabel(type),
+  })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh-CN')),
 )
 const summary = computed(() => [
-  { label: '实体节点', value: stats.value?.node_count ?? 0 },
-  { label: '关系边', value: stats.value?.edge_count ?? 0 },
+  { label: '实体', value: stats.value?.node_count },
+  { label: '关系', value: stats.value?.edge_count },
   {
     label: '实体类型',
     value: Object.keys(stats.value?.entity_types || {}).length,
@@ -63,12 +51,12 @@ const summary = computed(() => [
 const buildStatus = computed(
   () =>
     ({
-      running: '图谱构建：处理中',
-      completed: '图谱构建：已完成',
-      failed: '图谱构建：失败，可重新解析文件后重试',
+      running: '正在构建图谱',
+      completed: '图谱已构建',
+      failed: '图谱构建失败，可重新解析文件后重试',
     })[stats.value?.build?.status] || '',
 )
-const entityLabel = (type) => entityTypeMap[type]?.label || type
+const color = type => entityColor(type, theme.value === 'dark')
 
 const loadStats = async (signal) => {
   try {
@@ -108,28 +96,18 @@ const handleEntityTypeFilter = (type) => {
   loadEntities()
 }
 
-const openEntity = (entity) => {
-  selectedEntity.value = entity
-  showEntityDetail.value = true
-}
-
-const closeEntityDetail = () => {
-  showEntityDetail.value = false
-  selectedEntity.value = null
-}
-
-const formatDate = (timestamp) =>
-  new Date(timestamp * 1000).toLocaleString('zh-CN')
+const formatDate = timestamp => timestamp ? new Date(timestamp * 1000).toLocaleString('zh-CN') : '—'
 
 watch(
-  () => [props.kbId, props.fileId],
+  () => [props.kbId, props.fileId, revision.value],
   (_, __, onCleanup) => {
     const controller = new AbortController()
     onCleanup(() => {
       controller.abort()
       entityRequest?.abort()
     })
-    closeEntityDetail()
+    selectedEntity.value = null
+    searchQuery.value = ''
     selectedEntityType.value = ''
     stats.value = null
     statsError.value = ''
@@ -144,7 +122,7 @@ watch(
 <template>
   <Teleport to="body">
     <div
-      class="upload-overlay"
+      class="upload-overlay graph-overlay"
       :class="{ 'is-fullscreen': fullscreen }"
       @click.self="emit('close')"
       @keydown.esc="emit('close')"
@@ -157,115 +135,84 @@ watch(
         aria-modal="true"
         :aria-label="title"
       >
-        <div class="panel-heading">
-          <div>
-            <h2>{{ title }}</h2>
-            <p>{{ subtitle || '查看文档中抽取的实体与关系。' }}</p>
+        <header class="graph-heading">
+          <div class="graph-identity">
+            <h2 class="eyebrow graph-kicker"><GraphIcon name="orbit" width="19" height="19" />{{ title }}</h2>
+            <p v-if="subtitle" :title="subtitle">{{ subtitle }}</p>
           </div>
-          <div class="flex items-center gap-1">
-            <button
-              type="button"
-              class="plain-button"
-              :title="fullscreen ? '退出全屏' : '全屏查看'"
-              :aria-label="fullscreen ? '退出全屏' : '全屏查看'"
-              @click="fullscreen = !fullscreen"
-            >
-              {{ fullscreen ? '退出全屏' : '全屏' }}
-            </button>
-            <button
-              type="button"
-              class="plain-button"
-              aria-label="关闭知识图谱"
-              @click="emit('close')"
-            >
-              ✕
-            </button>
-          </div>
-        </div>
-        <div class="graph-dialog-body">
           <div class="graph-summary tabular-nums">
-            <span v-for="item in summary" :key="item.label"
-              >{{ item.label }} <b>{{ item.value }}</b></span
-            >
-            <span v-if="buildStatus" class="graph-build-status">{{
-              buildStatus
-            }}</span>
-            <span class="graph-view-toggle">
-              <button
-                type="button"
-                :class="{ active: viewMode === 'graph' }"
-                @click="viewMode = 'graph'"
-              >
-                图形
-              </button>
-              <button
-                type="button"
-                :class="{ active: viewMode === 'list' }"
-                @click="viewMode = 'list'"
-              >
-                实体列表
-              </button>
+            <span v-for="item in summary" :key="item.label">
+              <b>{{ stats ? item.value : '—' }}</b>{{ item.label }}
             </span>
           </div>
-          <p v-if="entityError || statsError" class="inline-error">{{ entityError || statsError }}</p>
+          <div class="graph-view-toggle" role="group" aria-label="图谱视图">
+            <button type="button" :aria-pressed="viewMode === 'graph'" aria-label="图谱" title="图谱" @click="viewMode = 'graph'">
+              <GraphIcon name="graph" /><span>图谱</span>
+            </button>
+            <button type="button" :aria-pressed="viewMode === 'list'" aria-label="实体列表" title="实体列表" @click="viewMode = 'list'">
+              <GraphIcon name="list" /><span>实体列表</span>
+            </button>
+          </div>
+          <div class="graph-heading-actions">
+            <button type="button" class="graph-action" :title="fullscreen ? '退出全屏' : '全屏查看'"
+              :aria-label="fullscreen ? '退出全屏' : '全屏查看'" @click="fullscreen = !fullscreen">
+              <GraphIcon :name="fullscreen ? 'shrink' : 'expand'" />
+            </button>
+            <button type="button" class="graph-action" aria-label="关闭知识图谱" title="关闭" @click="emit('close')">
+              <GraphIcon name="close" />
+            </button>
+          </div>
+        </header>
+        <p v-if="buildStatus" class="graph-build-status" :class="{ 'graph-failure': stats?.build?.status === 'failed' }">{{ buildStatus }}</p>
+        <p v-if="statsError" class="inline-error">{{ statsError }}</p>
 
-          <GraphVisualization
-            v-if="viewMode === 'graph'"
-            :kb-id="kbId"
-            :file-id="fileId"
-            :max-nodes="maxNodes"
-            :fullscreen="fullscreen"
-          />
+        <GraphVisualization v-show="viewMode === 'graph'" :kb-id="kbId" :file-id="fileId" :max-nodes="maxNodes"
+          @refresh="revision++" />
 
-          <template v-else>
-            <div class="graph-list-controls">
-              <input
-                v-model="searchQuery"
-                type="search"
-                placeholder="搜索实体名称..."
-                @keyup.enter="loadEntities"
-              />
-              <button class="secondary-button" @click="loadEntities">
-                搜索
-              </button>
+        <section v-if="viewMode === 'list'" class="graph-list">
+          <form class="graph-list-controls" @submit.prevent="loadEntities">
+            <label class="graph-search">
+              <GraphIcon name="search" />
+              <input v-model="searchQuery" type="search" placeholder="搜索实体名称" aria-label="搜索实体名称" @input="!$event.target.value && loadEntities()" />
+            </label>
+            <button type="submit" class="secondary-button">搜索</button>
+          </form>
+          <div v-if="entityTypes.length" class="graph-chips">
+            <button type="button" class="graph-chip" :aria-pressed="!selectedEntityType"
+              @click="handleEntityTypeFilter('')">全部 <b>{{ stats?.node_count }}</b></button>
+            <button v-for="type in entityTypes" :key="type.type" type="button" class="graph-chip"
+              :aria-pressed="selectedEntityType === type.type" @click="handleEntityTypeFilter(type.type)">
+              <i class="graph-dot" :style="{ color: color(type.type) }"></i>{{ type.label }} <b>{{ type.count }}</b>
+            </button>
+          </div>
+          <div v-if="entityError" class="graph-empty" role="alert">
+            {{ entityError }}<button type="button" class="secondary-button" @click="loadEntities">重试</button>
+          </div>
+          <p v-else-if="loading" class="graph-empty" role="status">正在加载实体…</p>
+          <p v-else-if="!entities.length" class="graph-empty">
+            {{ searchQuery || selectedEntityType ? '没有匹配的实体' : '暂无实体数据，解析文档后可在此查看。' }}
+          </p>
+          <div v-else class="graph-entity-list">
+            <div class="graph-list-head" aria-hidden="true">
+              <span>实体名称</span><span>实体类型</span><span class="graph-entity-date">创建时间</span>
             </div>
-            <div v-if="entityTypes.length" class="graph-entity-types">
-              <button
-                v-for="type in entityTypes"
-                :key="type.type"
-                class="graph-chip"
-                :class="{ active: selectedEntityType === type.type }"
-                @click="handleEntityTypeFilter(type.type)"
-              >
-                {{ type.label }} <b>{{ type.count }}</b>
-              </button>
-            </div>
-            <p v-if="loading" class="graph-empty">正在加载实体...</p>
-            <p v-else-if="!entities.length" class="graph-empty">
-              暂无实体数据，解析文档后可在此查看。
-            </p>
-            <ul v-else class="graph-entity-list">
+            <ul>
               <li v-for="entity in entities" :key="entity.id">
-                <button class="graph-entity-row" @click="openEntity(entity)">
-                  <span class="graph-entity-name">{{ entity.name }}</span>
-                  <span class="graph-entity-type">{{
-                    entityLabel(entity.entity_type)
-                  }}</span>
-                  <span class="graph-entity-date">{{
-                    formatDate(entity.created_at)
-                  }}</span>
-                  <span class="graph-entity-arrow" aria-hidden="true">→</span>
+                <button type="button" class="graph-entity-row" @click="selectedEntity = entity">
+                  <span class="graph-entity-name">
+                    <i class="graph-dot" :style="{ color: color(entity.entity_type) }"></i>
+                    <strong :title="entity.name">{{ entity.name }}</strong>
+                  </span>
+                  <span class="graph-entity-type" :style="{ '--tone': color(entity.entity_type) }">{{ entityLabel(entity.entity_type) }}</span>
+                  <span class="graph-entity-date">{{ formatDate(entity.created_at) }}</span>
+                  <GraphIcon name="right" />
                 </button>
               </li>
             </ul>
-          </template>
-        </div>
+          </div>
+        </section>
       </section>
     </div>
-    <EntityDetail
-      v-if="showEntityDetail && selectedEntity"
-      :entity-id="selectedEntity.id"
-      @close="closeEntityDetail"
-    />
+    <EntityDetail v-if="selectedEntity" :entity-id="selectedEntity.id" @close="selectedEntity = null" />
   </Teleport>
 </template>

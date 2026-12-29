@@ -35,7 +35,15 @@ LLM 请求在写事务之外完成。缺少必要 JSON 字段、截断响应、�
 
 以上路径前缀为 `/api/v1/knowledge`。非管理员访问无知识库图谱时，按文件所有者/公开状态判断；知识库图谱按知识库权限判断。边两端和来源文件也必须满足范围约束。
 
-前端每次加载只请求一次子图，展开按需请求。累计限制为 200 节点/400 边；保留反向边、多关系和不同文件的边，通过曲线、箭头、关系文字区分。点击关系文字显示原文来源。取消旧请求并检查请求版本，避免快速切换文件/知识库时显示过期数据。布局最多执行 240 帧物理迭代，筛选和拖动可重新激活。
+前端每次加载请求一次子图，点击实体时按需展开，累计最多显示 200 个节点和 400 条关系。切换文件或知识库会取消旧请求。图谱中的搜索和筛选只作用于当前已加载的子图，要查找其他实体可切换到「实体列表」。
+
+首页预览和知识库图谱共用 `GraphScene.vue`。默认使用首页的分区配色，薄荷绿色突出中心节点。要用颜色区分实体类型，可在「图例」中打开「按实体类型着色」。节点大小反映当前视图中的连接数量，虚线圈表示展开得到的关联实体。周围的小光点只作装饰，不计入实体和关系。系统启用「减少动态效果」时，光晕、流光和点击波纹会停用。
+
+知识库图谱按实际关系布局，节点排列稳定后无需持续模拟。默认隐藏关系标签，选中节点可查看方向和关联。打开「关系标签」可在图中直接查看关系名称，反向关系、多种关系和来自不同文件的关系分别保留。标签位置不足时优先显示实体名称，放大可查看更多标签。
+
+点击关系标签或节点详情中的关系列表可查看原文证据。拖动空白处可平移画布，拖动节点可调整位置。滚轮和双指捏合可缩放视图。键盘聚焦节点后，用方向键切换实体，按回车查看详情。
+
+[桌面图谱](design/screens/graph.png) · [节点详情](design/screens/graph-node.png) · [手机图谱](design/screens/graph-mobile.png)
 
 ## 图谱增强检索
 
@@ -48,7 +56,7 @@ LLM 请求在写事务之外完成。缺少必要 JSON 字段、截断响应、�
 ```sh
 cargo test --lib graph::
 cargo test --test api_integration graph_endpoints_flow
-node --test frontend/src/components/GraphVisualization.test.mjs
+node --test frontend/src/graphLayout.test.mjs frontend/src/components/GraphVisualization.test.mjs frontend/src/components/KnowledgeGraph.test.mjs
 npm run build --prefix frontend
 python3 scripts/benchmark_graph.py --nodes 50000 --repeats 20
 ```

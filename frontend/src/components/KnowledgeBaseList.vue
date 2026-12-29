@@ -112,7 +112,7 @@ const openWorkspaceGraph = () => {
   const kbId = currentKb.value?.id ?? null
   graphScope.value = {
     kbId,
-    title: kbId ? '知识库知识图谱' : '全局知识图谱',
+    title: kbId ? '知识图谱' : '全局知识图谱',
     subtitle: kbId ? currentKb.value.name : '所有知识库的实体与关系',
   }
 }
@@ -120,7 +120,7 @@ const openWorkspaceGraph = () => {
 const openKbGraph = (kb) => {
   graphScope.value = {
     kbId: kb.id,
-    title: '知识库知识图谱',
+    title: '知识图谱',
     subtitle: kb.name,
   }
 }

@@ -5,6 +5,7 @@ import { theme, toggleTheme } from './theme'
 import BaseModal from './components/BaseModal.vue'
 import FeedbackHost from './components/FeedbackHost.vue'
 import HomeGraph from './components/HomeGraph.vue'
+import GraphIcon from './components/GraphIcon.vue'
 import SearchBar from './components/SearchBar.vue'
 import SearchResults from './components/SearchResults.vue'
 import ChatPanel from './components/ChatPanel.vue'
@@ -244,11 +245,8 @@ const triggerStarter = (prompt) => {
       >
         <div class="search-column">
           <div v-if="showHome" class="search-intro">
-            <span class="eyebrow">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
-                <circle cx="12" cy="12" r="3"/><circle cx="6" cy="5" r="2"/><circle cx="19" cy="15" r="2"/>
-                <path d="M8 3a10 10 0 1 1-5 5M6 10a6 6 0 0 0 10 7M12 6a6 6 0 0 1 6 6"/>
-              </svg>
+            <span class="eyebrow graph-kicker">
+              <GraphIcon name="orbit" width="19" height="19" />
               知识图谱
             </span>
             <h1>从一个问题，<br>发现更多关联。</h1>
