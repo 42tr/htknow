@@ -4,12 +4,15 @@ import GraphScene from './GraphScene.vue'
 import { theme } from '../theme.js'
 import { entityColor, entityLabel, relationLabel, topicColors } from '../graphTypes.js'
 import { layoutGraph, linkBend, edgePath, placeLabels } from '../graphLayout.js'
+import { graphText } from '../graphView.js'
 
 const props = defineProps({
   nodes: { type: Array, required: true },
   edges: { type: Array, required: true },
   selectedNode: Object,
   selectedEdge: Object,
+  centerId: { type: [Number, String], default: null },
+  ranked: Boolean,
   showRelations: Boolean,
   colorByType: Boolean,
 })
@@ -43,12 +46,15 @@ function fit() {
   scale.value = 1
   offset.value = { x: 0, y: 0 }
   const { width, height } = size.value
-  layout.value = layoutGraph(props.nodes, props.edges, width, height)
+  layout.value = layoutGraph(props.nodes, props.edges, width, height, props.centerId, props.ranked)
 }
 
-function resize() {
+function viewportSize() {
   const { clientWidth: width, clientHeight: height } = viewport.value
-  if (!width || !height) return
+  return width && height ? { width, height } : size.value
+}
+function resize() {
+  const { width, height } = viewportSize()
   if (width === size.value.width && height === size.value.height) return
   const previous = size.value
   size.value = { width, height }
@@ -68,9 +74,6 @@ function resize() {
     offset.value = next
   } else fit()
 }
-// Apply the inspector's new bounds in the same render as its open/close action.
-watch(() => !!(props.selectedNode || props.selectedEdge), resize, { flush: 'post' })
-
 // Keep the point under the pointer still while zooming or pinching.
 function zoom(factor, anchor = { x: size.value.width / 2, y: size.value.height / 2 }, target = anchor) {
   const next = Math.min(maxScale, Math.max(minScale, scale.value * factor))
@@ -84,9 +87,17 @@ function zoom(factor, anchor = { x: size.value.width / 2, y: size.value.height /
 const nodeColors = computed(() => new Map(layout.value.map(p => [
   p.id, props.colorByType ? entityColor(p.node.type, theme.value === 'dark') : topicColors[p.region],
 ])))
-defineExpose({ fit, zoom, scale, minScale, maxScale, nodeColors })
+const neighborLimit = computed(() => {
+  const { width, height } = size.value
+  if (width < 345 || height < 260) return 4
+  if (width < 540 || height < 340) return 6
+  if (width < 720 || height < 415) return 8
+  return 12
+})
+defineExpose({ fit, zoom, scale, minScale, maxScale, nodeColors, neighborLimit })
 
-const activeId = computed(() => hoveredId.value ?? focusedId.value ?? props.selectedNode?.id)
+const activeId = computed(() => props.centerId ??
+  hoveredId.value ?? focusedId.value ?? props.selectedNode?.id)
 const activeEdge = computed(() => hoveredEdge.value ?? props.selectedEdge)
 const scene = computed(() => {
   const { width, height } = size.value
@@ -94,24 +105,29 @@ const scene = computed(() => {
   const edge = activeEdge.value
   const active = activeId.value
   const focus = layout.value.find(p => p.id === active)
+  const hover = hoveredId.value ?? focusedId.value
+  const spoke = props.centerId != null && hover !== active ? hover : null
   const small = width < 560 || height < 380
+  const captionWidth = !small ? 202 : props.centerId != null ? Math.min(width * .45, 145) : 110
   const crowded = layout.value.length > 36
   const points = layout.value.map(p => {
-    const hot = active === p.id || props.selectedNode?.id === p.id
-    const lit = hot || focus?.neighbors.has(p.id) || edge?.source.id === p.id || edge?.target.id === p.id
+    const hot = active === p.id || props.selectedNode?.id === p.id || hoveredId.value === p.id || focusedId.value === p.id
+    const lit = hot || (spoke == null && !edge && focus?.neighbors.has(p.id)) ||
+      edge?.source.id === p.id || edge?.target.id === p.id
     const r = Math.min(62, Math.max(3, p.r * Math.sqrt(zoom)))
     const inside = p.primary && r >= 23
     let px = crowded ? 12 : small ? 13 : 18
     if (inside) {
       px = small ? 12 : 16
-      while (px > 12 && measure(p.node.name, px, 600) > r * 1.8) px--
+      if (measure(p.node.name, px, 600) > r * 1.8) px = small ? 12 : 14
     }
     const weight = inside || p.r >= 18 ? 600 : 450
     const textWidth = measure(p.node.name, px, weight)
+    const title = inside ? graphText(p.node.name, r * 1.7 / px) : []
     return {
-      ...p, r, hot, inside, px, weight, color: nodeColors.value.get(p.id), related: !p.node.isMatched,
+      ...p, r, hot, inside, title, px, weight, color: nodeColors.value.get(p.id), related: !p.node.isMatched,
       x: p.x * zoom + offset.value.x, y: p.y * zoom + offset.value.y,
-      textWidth: Math.min(textWidth + 3, small ? 100 : 170),
+      textWidth: Math.min(textWidth + 3, captionWidth),
       dim: (focus || edge) && !lit,
     }
   })
@@ -120,7 +136,7 @@ const scene = computed(() => {
   for (const link of props.edges) {
     const from = byId.get(link.source.id), to = byId.get(link.target.id)
     if (!from || !to) continue
-    const lit = link.id === edge?.id || from.id === active || to.id === active
+    const lit = edge ? link.id === edge.id : from.id === (spoke ?? active) || to.id === (spoke ?? active)
     const label = relationLabel(link.type)
     const bend = link.curve ? link.curve * Math.sqrt(zoom) : linkBend(from, to, points)
     const curve = edgePath(from, to, bend)
@@ -136,7 +152,7 @@ const scene = computed(() => {
   }
   if (props.selectedEdge) paths.sort((a, b) =>
     Number(b.edge.id === props.selectedEdge.id) - Number(a.edge.id === props.selectedEdge.id))
-  placeLabels(points, paths, width, height, active, props.showRelations)
+  placeLabels(points, paths, width, height, active, props.showRelations, zoom)
   return { points, paths }
 })
 
@@ -145,11 +161,36 @@ function select(node) {
   emit('node', node)
 }
 
-watch(() => [props.nodes, props.edges], () => {
+// Save the overview before the inspector changes the viewport. A trip into
+// one node's neighborhood and back should preserve drag positions and zoom.
+let previousView = null
+const hasInspector = computed(() => !!(props.selectedNode || props.selectedEdge))
+watch([() => props.nodes, () => props.edges, () => props.centerId, hasInspector], (next, previous) => {
+  const [nodes, edges, center] = next
+  const [oldNodes, oldEdges, oldCenter] = previous
+  if (nodes === oldNodes && edges === oldEdges && center === oldCenter) {
+    resize()
+    return
+  }
   measures.clear()
   hoveredId.value = hoveredEdge.value = focusedId.value = null
+  if (oldCenter == null && center != null) {
+    previousView = { nodes: oldNodes, edges: oldEdges, layout: layout.value, scale: scale.value, offset: offset.value,
+      adjusted, ...size.value }
+  }
+  const saved = previousView
+  if (center == null) previousView = null
+  size.value = viewportSize()
+  if (center == null && saved && saved.nodes === nodes && saved.edges === edges &&
+      saved.width === size.value.width && saved.height === size.value.height) {
+    layout.value = saved.layout
+    scale.value = saved.scale
+    offset.value = saved.offset
+    adjusted = saved.adjusted
+    return
+  }
   fit()
-})
+}, { flush: 'post' })
 
 onMounted(() => {
   resize()
@@ -265,14 +306,16 @@ function navigate(event) {
       :class="{ hot: point.hot, dim: point.dim, small: point.r < 7 }"
       :tabindex="index === 0 ? 0 : -1"
       :title="point.node.name + ' · ' + entityLabel(point.node.type)"
-      :aria-label="point.node.name + '，' + entityLabel(point.node.type) + '，' + point.neighbors.size + ' 个关联实体'"
+      :aria-label="point.node.name + '，' + entityLabel(point.node.type) + '，当前视图中有 ' + point.neighbors.size + ' 个关联实体'"
       :aria-pressed="selectedNode?.id === point.id"
       :style="{ left: point.x + 'px', top: point.y + 'px', '--diameter': point.r * 2 + 'px',
         fontSize: point.px + 'px', fontWeight: point.weight }"
       @pointermove="!moving && $event.pointerType !== 'touch' && (hoveredId = point.id)" @pointerleave="hoveredId = null"
       @focus="focusedId = $event.target.matches(':focus-visible') ? point.id : null"
       @blur="focusedId = null" @keydown="navigate" @click="select(point.node)">
-      <span v-if="point.inside" class="node-title" :class="{ typed: colorByType }">{{ point.node.name }}</span>
+      <span v-if="point.inside" class="node-title" :class="{ typed: colorByType }">
+        <span v-for="(line, i) in point.title" :key="i">{{ line }}</span>
+      </span>
       <span v-if="point.label" class="node-caption"
         :style="{ left: 'calc(50% + ' + (point.label.x - point.x) + 'px)',
           top: 'calc(50% + ' + (point.label.y - point.y) + 'px)', maxWidth: point.textWidth + 'px' }">
@@ -321,9 +364,12 @@ function navigate(event) {
 .graph-node:focus-visible { outline-offset: 7px; }
 .node-title {
   max-width: calc(var(--diameter) * .9);
+  color: #10312b;
+}
+.node-title span {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: #10312b;
 }
 [data-theme="light"] .node-title.typed { color: white; }
 .small { width: max(16px, var(--diameter)); height: max(16px, var(--diameter)); }

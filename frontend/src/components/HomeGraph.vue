@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { api } from '../api'
 import { topicColors } from '../graphTypes.js'
 import { topicAnchors, topicRadius, topicRegion } from '../graphLayout.js'
+import { coreGraph, graphText } from '../graphView.js'
 import GraphScene from './GraphScene.vue'
 
 const props = defineProps({ kbId: Number })
@@ -41,7 +42,7 @@ watch(() => props.kbId, async (kbId, _, cleanup) => {
   data.value = null
   status.value = '正在加载图谱'
   try {
-    const graph = await api.getSubgraph({ kb_id: kbId, limit: slots.length }, controller.signal)
+    const graph = await api.getSubgraph({ kb_id: kbId, limit: 200 }, controller.signal)
     if (controller.signal.aborted) return
     if (graph.nodes.length) data.value = graph
     status.value = data.value ? '' : '暂无数据'
@@ -50,20 +51,35 @@ watch(() => props.kbId, async (kbId, _, cleanup) => {
   }
 }, { immediate: true })
 
-const preview = computed(() => {
-  const { nodes, edges } = data.value ?? example
-  const degree = new Map()
-  for (const { source_id, target_id } of edges) {
-    for (const id of [source_id, target_id]) degree.set(id, (degree.get(id) ?? 0) + 1)
+const topics = computed(() => {
+  if (!data.value) return example
+  const { nodes, edges } = coreGraph(data.value.nodes, data.value.edges, slots.length)
+  // Keep the four topic anchors fixed. Place the remaining nodes close to
+  // their own branch, even if the server returned them in a different order.
+  const available = slots.map((_, i) => i).slice(topicAnchors.length, nodes.length)
+  const positions = new Map()
+  const placed = []
+  for (const [i, node] of nodes.entries()) {
+    let index = i
+    if (i >= topicAnchors.length) {
+      const nearby = edges.flatMap(({ source_id: a, target_id: b }) =>
+        a === node.id ? [positions.get(b)] : b === node.id ? [positions.get(a)] : []).filter(Boolean)
+      const distance = j => nearby.reduce((sum, [x, y]) => sum + Math.hypot(x - slots[j][0], y - slots[j][1]), 0)
+      index = available.sort((a, b) => distance(a) - distance(b)).shift()
+    }
+    positions.set(node.id, slots[index])
+    placed[index] = node
   }
-  const ranked = !data.value ? nodes : [...nodes].sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0))
-  const points = ranked.slice(0, slots.length).map(({ id, name }, i) => {
+  return { nodes: placed, edges }
+})
+
+const preview = computed(() => {
+  const { nodes, edges } = topics.value
+  const points = nodes.map(({ id, name }, i) => {
     const [x, y] = slots[i]
     const color = topicColors[i ? topicRegion(x, y) : 0]
-    const limit = i === 0 ? 4 : 7
-    const chars = Array.from(name)
-    const label = chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : name
-    return { id, name, label, x, y, color, r: topicRadius(i), hot: active.value === id }
+    const lines = graphText(name, i ? 7.5 : 4.75)
+    return { id, name, lines, x, y, color, r: topicRadius(i), hot: active.value === id }
   })
   const byId = new Map(points.map(point => [point.id, point]))
   const paths = edges.map(edge => [byId.get(edge.source_id), byId.get(edge.target_id)])
@@ -92,7 +108,9 @@ const preview = computed(() => {
         <circle :r="Math.max(28, point.r)" fill="transparent"/>
         <text text-anchor="middle" :fill="i ? 'var(--color-text)' : '#10312b'"
           :font-size="i ? 18 : 16" :font-weight="i < 4 ? 600 : 450"
-          :y="i ? point.r + 28 : 6">{{ point.label }}</text>
+          :y="i ? point.r + 28 : 6 - (point.lines.length - 1) * 9">
+          <tspan v-for="(line, j) in point.lines" :key="j" x="0" :dy="j ? (i ? 21 : 18) : 0">{{ line }}</tspan>
+        </text>
       </g>
     </GraphScene>
     <figcaption>

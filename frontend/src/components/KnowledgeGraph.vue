@@ -13,12 +13,13 @@ const props = defineProps({
   fileId: { type: [Number, String], default: null },
   title: { type: String, default: '知识图谱' },
   subtitle: { type: String, default: '' },
-  maxNodes: { type: Number, default: 100 },
+  maxNodes: { type: Number, default: null },
 })
 const emit = defineEmits(['close'])
 
 const entities = ref([])
 const stats = ref(null)
+const graphLimit = ref(null)
 const loading = ref(false)
 const statsError = ref('')
 const entityError = ref('')
@@ -61,9 +62,16 @@ const color = type => entityColor(type, theme.value === 'dark')
 const loadStats = async (signal) => {
   try {
     const result = await api.getGraphStats(props.kbId, props.fileId, signal)
-    if (!signal.aborted) stats.value = result
+    if (signal.aborted) return
+    stats.value = result
+    // Load the entire scope when it fits in one request. Larger collections
+    // need spare capacity for the neighbors returned during exploration.
+    graphLimit.value = result.node_count <= 200 ? 200 : 100
   } catch (e) {
-    if (!signal.aborted) statsError.value = e?.message || '加载图谱统计失败'
+    if (!signal.aborted) {
+      statsError.value = e?.message || '加载图谱统计失败'
+      graphLimit.value = 100
+    }
   }
 }
 
@@ -79,7 +87,7 @@ const loadEntities = async () => {
       searchQuery.value || null,
       selectedEntityType.value || null,
       props.kbId,
-      100,
+      200,
       props.fileId,
       signal,
     )
@@ -100,13 +108,14 @@ const formatDate = timestamp => timestamp ? new Date(timestamp * 1000).toLocaleS
 
 watch(
   () => [props.kbId, props.fileId, revision.value],
-  (_, __, onCleanup) => {
+  ([kbId, fileId], previous, onCleanup) => {
     const controller = new AbortController()
     onCleanup(() => {
       controller.abort()
       entityRequest?.abort()
     })
     selectedEntity.value = null
+    if (previous?.[0] !== kbId || previous?.[1] !== fileId) graphLimit.value = null
     searchQuery.value = ''
     selectedEntityType.value = ''
     stats.value = null
@@ -166,7 +175,9 @@ watch(
         <p v-if="buildStatus" class="graph-build-status" :class="{ 'graph-failure': stats?.build?.status === 'failed' }">{{ buildStatus }}</p>
         <p v-if="statsError" class="inline-error">{{ statsError }}</p>
 
-        <GraphVisualization v-show="viewMode === 'graph'" :kb-id="kbId" :file-id="fileId" :max-nodes="maxNodes"
+        <p v-if="!graphLimit && viewMode === 'graph'" class="graph-empty" role="status">正在加载知识图谱…</p>
+        <GraphVisualization v-if="graphLimit" v-show="viewMode === 'graph'"
+          :kb-id="kbId" :file-id="fileId" :max-nodes="maxNodes ?? graphLimit"
           @refresh="revision++" />
 
         <section v-if="viewMode === 'list'" class="graph-list">

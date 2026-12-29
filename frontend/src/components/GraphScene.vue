@@ -21,7 +21,7 @@ const signals = computed(() => props.paths.filter(path => !path.dim).slice(0, 6)
 const stars = Array.from({ length: 360 }, () => ({
   x: Math.random() * 700, y: Math.random() * 700, r: Math.random() * 1.4,
 }))
-const sparks = Array.from({ length: 24 }, () => Array.from({ length: 9 }, () => {
+const sparks = Array.from({ length: 24 }, () => Array.from({ length: 5 }, () => {
   const angle = Math.random() * 2 * Math.PI
   const distance = 46 + Math.random() * 68
   return { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance, r: 1 + Math.random() * 3 }
@@ -29,7 +29,7 @@ const sparks = Array.from({ length: 24 }, () => Array.from({ length: 9 }, () => 
 const sparkCount = computed(() => {
   if (dense.value) return 0
   const space = props.width * props.height / Math.max(1, props.points.length)
-  return Math.min(9, Math.floor(space / 3600))
+  return Math.min(5, Math.floor(space / 6500))
 })
 </script>
 
@@ -57,8 +57,8 @@ const sparkCount = computed(() => {
           :transform="'translate(' + point.x + ' ' + point.y + ') scale(' + (compact ? .62 : 1) + ')'"
           :opacity="point.dim ? .2 : 1">
           <g v-for="(s, j) in sparks[i].slice(0, sparkCount)" :key="j">
-            <line :x2="s.x" :y2="s.y" stroke="#8ad3db" opacity=".13" />
-            <circle :cx="s.x" :cy="s.y" :r="s.r" :fill="point.color" opacity=".65" />
+            <line :x2="s.x" :y2="s.y" stroke="#8ad3db" opacity=".1" />
+            <circle :cx="s.x" :cy="s.y" :r="s.r * .78" :fill="point.color" opacity=".55" />
           </g>
         </g>
       </g>
@@ -89,7 +89,8 @@ const sparkCount = computed(() => {
 <style scoped>
 .graph-scene { color: var(--color-text-secondary); }
 .connection, .signal { fill: none; }
-.connection { stroke: currentColor; opacity: .31; }
+.connection { stroke: currentColor; stroke-width: 1.25; opacity: .55; }
+.dense .connection:not(.lit, .dim) { stroke-width: 1; opacity: .42; }
 .connection.lit { stroke: var(--color-primary); stroke-width: 2; opacity: .9; }
 .connection.dim { opacity: .085; }
 .signal, .ripple { opacity: 0; }

@@ -105,3 +105,20 @@ test('Chinese and English graph data use consistent labels and theme-specific co
   assert.equal(relationLabel('relatedto'), '相关')
   assert.equal(relationLabel('参与'), '参与')
 })
+
+test('dense views reveal additional captions on zoom and always prioritize the active entity', () => {
+  const makePoints = () => makeNodes(45).map(({ id }) => ({
+    id, x: 60 + (id % 9) * 110, y: 32 + Math.floor(id / 9) * 84, r: 5, textWidth: 54,
+    neighbors: new Set(id < 30 ? [(id + 1) % 30] : []),
+  }))
+  const initial = makePoints()
+  placeLabels(initial, [], 1000, 420, null, false)
+  assert.equal(initial.filter(p => p.label).length, 14)
+  assert.equal(initial.at(-1).label, undefined)
+  const hover = makePoints()
+  placeLabels(hover, [], 1000, 420, 44, false)
+  assert.ok(hover.at(-1).label)
+  const zoomed = makePoints()
+  placeLabels(zoomed, [], 1000, 420, null, false, 3)
+  assert.ok(zoomed.filter(p => p.label).length > 30)
+})

@@ -176,6 +176,31 @@
 .graph-search input::placeholder { color: var(--color-text-secondary); }
 .graph-explorer .graph-search input:focus-visible, .graph-list .graph-search input:focus-visible { outline: none; box-shadow: none; }
 .graph-clear { font-size: 12px; color: var(--color-primary); white-space: nowrap; }
+.graph-scope {
+  display: flex;
+  flex: none;
+  padding: 3px;
+  gap: 3px;
+  margin-left: auto;
+  border-radius: 11px;
+  background: var(--graph-tool);
+  border: 1px solid var(--color-border);
+}
+.graph-scope button {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  padding: 6px 13px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.graph-scope span { margin-left: 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.graph-scope button:hover { color: var(--color-primary); }
+.graph-scope button[aria-pressed=true] {
+  color: var(--color-primary);
+  background: var(--color-primary-bg);
+  font-weight: 600;
+}
+.graph-scope + .label-switch { margin-left: 12px; }
 .label-switch {
   flex: none;
   display: flex;
@@ -219,7 +244,7 @@
 .graph-legend { gap: 3px; padding: 3px; min-width: 0; }
 .graph-legend .graph-action { padding: 0 8px; }
 .graph-legend button { font-size: 12px; }
-.graph-legend .legend-type { display: block; white-space: nowrap; max-width: 7em; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
+.graph-legend .legend-type { display: block; white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
 .legend-type span { margin-left: 3px; color: var(--color-text-tertiary); }
 .graph-legend .legend-type[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; }
 .graph-dot { display: inline-block; flex: none; width: 8px; height: 8px; background: currentColor; border-radius: 50%; }
@@ -260,6 +285,9 @@
 .graph-popover header, .graph-inspector header { margin: -4px -7px 11px 0; gap: 6px; }
 .graph-popover h4, .graph-inspector h4 { margin-right: auto; font-size: 14px; font-weight: 600; }
 .graph-inspector header .graph-action:first-child { margin-left: -9px; }
+.graph-inspector header:has(.graph-page) { gap: 3px; }
+.graph-page { font-size: 12px; color: var(--color-text-secondary); white-space: nowrap; }
+.graph-inspector .graph-action:disabled { opacity: .4; }
 .graph-filters { top: calc(var(--inset) + 48px); left: var(--inset); width: 382px; }
 .graph-filters.above, .graph-guide { top: auto; bottom: calc(var(--inset) + 52px); }
 .graph-guide { right: var(--inset); width: 300px; }
@@ -305,7 +333,14 @@
 .graph-details-link { color: var(--color-primary); font-size: 13px; gap: 6px; padding: 6px 0; }
 .graph-neighbor-heading { border-top: 1px solid var(--color-border); padding-top: 15px; }
 .graph-neighbor { gap: 8px; width: 100%; padding: 9px 2px; text-align: left; }
-.graph-neighbor strong { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-neighbor strong {
+  flex: 1;
+  font-weight: 500;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 .graph-neighbor svg, .graph-neighbor span { width: auto; max-width: 38%; font-size: 12px; color: var(--color-text-secondary); }
 .graph-neighbor svg, .graph-details-link svg, .graph-statement svg, .graph-quote svg { width: 15px; height: 15px; }
 .graph-neighbor:hover strong { color: var(--color-primary); }
@@ -408,11 +443,16 @@
 
 /* Sidebar previews can be narrow even on a wide monitor. */
 @container explorer (max-width: 850px) {
+  .graph-scope button { padding: 5px 10px; }
   .graph-legend .legend-type:nth-child(n+5) { display: none; }
   .graph-legend .graph-more { display: none; }
   .graph-inspector { width: 242px; }
 }
 @container explorer (max-width: 690px) {
+  .graph-toolbar:has(.graph-scope) { flex-wrap: wrap; }
+  .graph-toolbar:has(.graph-scope) .graph-search { flex-basis: calc(100% - 145px); }
+  .graph-scope { margin-left: 0; padding: 2px; }
+  .graph-toolbar .graph-scope + .label-switch { flex-direction: row; gap: 6px; margin-left: auto; font-size: 12px; }
   .graph-toolbar, .graph-footer, .graph-popover, .graph-notice { --inset: 12px; }
   .graph-legend .legend-type { display: none; }
   .graph-search { flex: 1; }
@@ -444,6 +484,7 @@
   .graph-footer .graph-help { min-width: 36px; }
 }
 @container explorer (max-width: 305px) {
+  .graph-scope button { padding-inline: 6px; }
   .graph-legend .graph-action span { display: none; }
   .graph-toolbar, .graph-footer, .graph-popover { --inset: 7px; }
 }

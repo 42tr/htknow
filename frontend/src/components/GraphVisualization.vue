@@ -1,8 +1,9 @@
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { api } from '../api.js'
 import { theme } from '../theme.js'
 import { entityColor, entityLabel, relationLabel } from '../graphTypes.js'
+import { coreGraph, neighborsOf, neighborPage } from '../graphView.js'
 import GraphIcon from './GraphIcon.vue'
 import GraphCanvas from './GraphCanvas.vue'
 import EntityDetail from './EntityDetail.vue'
@@ -33,26 +34,63 @@ const searchQuery = ref('')
 const selectedEntityTypes = ref([])
 const selectedRelationTypes = ref([])
 const showRelations = ref(false)
+const showFocusedRelations = ref(true)
+const showAll = ref(false)
+const page = ref(0)
 const colorByType = ref(false)
 const allNodes = ref([])
 const allEdges = ref([])
+const largeGraph = computed(() => allNodes.value.length > 32)
 const activeFilterCount = computed(() => selectedEntityTypes.value.length + selectedRelationTypes.value.length)
 const filtered = computed(() => activeFilterCount.value > 0 || !!searchQuery.value.trim())
 
+const typedNodes = computed(() => !selectedEntityTypes.value.length ? allNodes.value :
+  allNodes.value.filter(node => selectedEntityTypes.value.includes(node.type)))
 const nodes = computed(() => {
   const term = searchQuery.value.trim().toLowerCase()
-  return allNodes.value.filter(node =>
-    (!selectedEntityTypes.value.length || selectedEntityTypes.value.includes(node.type)) &&
-    (!term || node.name.toLowerCase().includes(term)))
+  return term ? typedNodes.value.filter(node => node.name.toLowerCase().includes(term)) : typedNodes.value
 })
-const edges = computed(() => {
-  const ids = new Set(nodes.value.map(n => n.id))
+function edgesFor(subset) {
+  const ids = new Set(subset.map(n => n.id))
   return allEdges.value.filter(e => ids.has(e.source.id) && ids.has(e.target.id) &&
     (!selectedRelationTypes.value.length || selectedRelationTypes.value.includes(e.type)))
+}
+const edges = computed(() => edgesFor(nodes.value))
+const overview = computed(() => {
+  if (filtered.value || !largeGraph.value || !edges.value.length) return null
+  return coreGraph(nodes.value, edges.value)
 })
+const focused = computed(() => {
+  if (!selectedNode.value || !largeGraph.value) return null
+  // A search locates the center. Its neighbors need not match the same
+  // name, but they must respect the user's type and relation filters.
+  const view = neighborsOf(selectedNode.value, searchQuery.value.trim() ? edgesFor(typedNodes.value) : edges.value)
+  return view.edges.length ? view : null
+})
+const pageSize = computed(() => canvas.value?.neighborLimit ?? 12)
+const pages = computed(() => focused.value ? Math.ceil((focused.value.nodes.length - 1) / pageSize.value) : 0)
+watch([focused, pageSize], () => {
+  const neighbor = selectedEdge.value && focused.value?.nodes.findIndex(n => n.id !== selectedNode.value.id &&
+    (n.id === selectedEdge.value.source.id || n.id === selectedEdge.value.target.id))
+  page.value = neighbor > 0 ? Math.floor((neighbor - 1) / pageSize.value) : 0
+})
+const visible = computed(() => {
+  if (focused.value) return neighborPage(focused.value, page.value, pageSize.value)
+  if (!showAll.value && overview.value) return overview.value
+  if (selectedRelationTypes.value.length) {
+    const linked = new Set(edges.value.flatMap(e => [e.source.id, e.target.id]))
+    return { nodes: nodes.value.filter(node => linked.has(node.id)), edges: edges.value }
+  }
+  return { nodes: nodes.value, edges: edges.value }
+})
+const labelsVisible = computed(() => focused.value ? showFocusedRelations.value : showRelations.value)
+function toggleLabels() {
+  const setting = focused.value ? showFocusedRelations : showRelations
+  setting.value = !setting.value
+}
 const connections = computed(() => {
   const id = selectedNode.value?.id
-  return edges.value.filter(e => e.source.id === id || e.target.id === id)
+  return visible.value.edges.filter(e => e.source.id === id || e.target.id === id)
     .map(edge => ({
       edge, outgoing: edge.source.id === id, other: edge.source.id === id ? edge.target : edge.source,
     }))
@@ -84,13 +122,23 @@ function resetFilters() {
   explorer.value.querySelector(panel.value ? '.graph-popover .graph-action' : '.graph-search input')?.focus()
 }
 function clearSelection() {
-  if (inspector.value?.contains(document.activeElement)) {
+  if (inspector.value && (inspector.value.contains(document.activeElement) ||
+      document.activeElement?.closest('.graph-canvas'))) {
     const id = selectedNode.value?.id ?? selectedEdge.value?.source.id
-    const target = explorer.value.querySelector('[data-node="' + id + '"]') || explorer.value
-    target.focus({ preventScroll: true })
+    // A neighbor reached from a search result may not be in the previous
+    // view. Wait for that view before restoring keyboard focus.
+    nextTick(() => {
+      const root = explorer.value
+      const target = root?.querySelector('[data-node="' + id + '"]') || root?.querySelector('[data-node]') || root
+      target?.focus({ preventScroll: true })
+    })
   }
   selectedNode.value = null
   selectedEdge.value = null
+}
+function changeView(all) {
+  clearSelection()
+  showAll.value = all
 }
 function togglePanel(name) {
   panel.value = panel.value === name ? '' : name
@@ -108,10 +156,7 @@ function dismiss(event) {
 function outsidePanel(event) {
   if (!event.target.closest('.graph-popover, [data-graph-panel]')) panel.value = ''
 }
-watch([nodes, edges], () => {
-  if (selectedNode.value && !nodes.value.some(n => n.id === selectedNode.value.id)) clearSelection()
-  if (selectedEdge.value && !edges.value.some(e => e.id === selectedEdge.value.id)) selectedEdge.value = null
-})
+watch([searchQuery, selectedEntityTypes, selectedRelationTypes], clearSelection, { deep: true })
 
 let graphRequest = 0
 let graphAbort = null
@@ -170,6 +215,7 @@ async function loadGraphData() {
   truncated.value = false
   panel.value = ''
   detailId.value = null
+  showAll.value = false
   clearSelection()
   clearFilters()
   allNodes.value = []
@@ -209,7 +255,7 @@ async function expandNode(node) {
 function selectNode(node) {
   selectedNode.value = node
   selectedEdge.value = null
-  expandNode(node)
+  if (truncated.value || props.query || props.entityType) expandNode(node)
 }
 let evidenceRequest = 0
 async function selectEdge(edge, fromNode = false) {
@@ -260,8 +306,18 @@ watch(() => [props.kbId, props.fileId, props.query, props.entityType, props.maxN
         <GraphIcon name="reset" />
       </button>
       <button v-if="filtered" type="button" class="graph-clear" @click="resetFilters">清除筛选</button>
-      <button type="button" class="label-switch" role="switch" :aria-checked="showRelations" title="显示关系名称和方向"
-        :disabled="!allEdges.length" @click="showRelations = !showRelations">
+      <div v-if="overview" class="graph-scope" role="group" aria-label="图谱范围">
+        <button type="button" :aria-pressed="!showAll && !focused" @click="changeView(false)"
+          :title="overview.nodes.length + ' 个实体 · ' + overview.edges.length + ' 条关系'">
+          核心节点 <span>{{ overview.nodes.length }}</span>
+        </button>
+        <button type="button" :aria-pressed="showAll && !focused" @click="changeView(true)">
+          {{ truncated ? '已加载' : '全图' }} <span>{{ nodes.length }}</span>
+        </button>
+      </div>
+      <button type="button" class="label-switch" role="switch" :aria-checked="labelsVisible"
+        :title="focused ? '显示直接关联的关系名称' : '显示图中的关系名称和方向'"
+        :disabled="!visible.edges.length" @click="toggleLabels">
         关系标签<span aria-hidden="true"></span>
       </button>
     </div>
@@ -298,14 +354,16 @@ watch(() => [props.kbId, props.fileId, props.query, props.entityType, props.maxN
     <div v-if="truncated || filtered || (loadError && allNodes.length)" class="graph-notice" role="status">
       <span v-if="loadError" class="graph-failure">{{ loadError }}</span>
       <span v-if="truncated">当前展示部分图谱</span>
-      <span>{{ nodes.length }} 个实体 · {{ edges.length }} 条关系</span>
+      <span>{{ visible.nodes.length }} 个实体 · {{ visible.edges.length }} 条关系</span>
     </div>
 
     <div class="graph-workspace">
-      <GraphCanvas v-if="nodes.length" ref="canvas" :nodes="nodes" :edges="edges"
+      <GraphCanvas v-if="visible.nodes.length" ref="canvas" :nodes="visible.nodes" :edges="visible.edges"
+        :center-id="focused ? selectedNode.id : null"
+        :ranked="visible === overview"
         :selected-node="selectedEdge ? null : selectedNode" :selected-edge="selectedEdge"
-        :show-relations="showRelations" :color-by-type="colorByType"
-        @node="selectNode" @edge="selectEdge" @clear="clearSelection" />
+        :show-relations="labelsVisible" :color-by-type="colorByType"
+        @node="selectNode" @edge="selectEdge($event, !!focused)" @clear="clearSelection" />
 
       <div v-else class="graph-empty" role="status">
         <div class="graph-emblem" :class="{ loading }"><GraphIcon :name="filtered ? 'search' : 'graph'" /></div>
@@ -329,7 +387,18 @@ watch(() => [props.kbId, props.fileId, props.query, props.entityType, props.maxN
           <button v-if="selectedEdge && selectedNode" class="graph-action" type="button" aria-label="返回节点详情" @click="inspector.focus(); selectedEdge = null">
             <GraphIcon name="incoming" />
           </button>
-          <h4>{{ selectedEdge ? '关系来源' : '节点详情' }}</h4>
+          <h4>{{ selectedEdge ? '关系来源' : focused ? '直接关联' : '节点详情' }}</h4>
+          <template v-if="!selectedEdge && pages > 1">
+            <button type="button" class="graph-action" aria-label="上一组关联" :disabled="!page" @click="page--">
+              <GraphIcon name="incoming" />
+            </button>
+            <span class="graph-page tabular-nums" :aria-label="'第 ' + (page + 1) + ' 组，共 ' + pages + ' 组'">
+              {{ page + 1 }} / {{ pages }}
+            </span>
+            <button type="button" class="graph-action" aria-label="下一组关联" :disabled="page === pages - 1" @click="page++">
+              <GraphIcon name="outgoing" />
+            </button>
+          </template>
           <button type="button" class="graph-action" :aria-label="selectedEdge ? '关闭证据卡片' : '关闭节点详情'" @click="clearSelection">
             <GraphIcon name="close" />
           </button>
@@ -353,12 +422,15 @@ watch(() => [props.kbId, props.fileId, props.query, props.entityType, props.maxN
         <template v-else>
           <h3 class="graph-node-name">{{ selectedNode.name }}</h3>
           <p class="graph-node-type"><i class="graph-dot" :style="{ color: nodeColor(selectedNode) }"></i>{{ entityLabel(selectedNode.type) }}</p>
-          <dl class="graph-identifiers">
+          <dl v-if="!focused" class="graph-identifiers">
             <dt>实体 ID</dt><dd>{{ selectedNode.id }}</dd>
             <template v-if="selectedNode.entity.file_id"><dt>文件 ID</dt><dd>{{ selectedNode.entity.file_id }}</dd></template>
           </dl>
           <button type="button" class="graph-details-link" @click="detailId = selectedNode.id">查看实体详情 <GraphIcon name="outgoing" /></button>
-          <h5 class="graph-neighbor-heading">当前关系 <b>{{ connections.length }}</b></h5>
+          <h5 class="graph-neighbor-heading">
+            <template v-if="pages > 1">本组关系 <b>{{ connections.length }} / {{ focused.edges.length }}</b></template>
+            <template v-else>当前关系 <b>{{ connections.length }}</b></template>
+          </h5>
           <button v-for="{edge, outgoing, other} in connections" :key="edge.id" type="button"
             class="graph-neighbor" :title="'查看关系来源 · ' + other.name" @click="selectEdge(edge, true)">
             <i class="graph-dot" :style="{ color: nodeColor(other) }"></i>
@@ -404,7 +476,11 @@ watch(() => [props.kbId, props.fileId, props.query, props.entityType, props.maxN
         <button type="button" class="graph-action" aria-label="关闭操作提示" @click="closePanel"><GraphIcon name="close" /></button>
       </header>
       <dl>
-        <dt>点击实体</dt><dd>展开关联，查看详情</dd>
+        <template v-if="overview">
+          <dt>核心节点</dt><dd>优先展示连接较多的实体和分支</dd>
+          <dt>点击节点</dt><dd>只看直接关联，按 Esc 返回</dd>
+        </template>
+        <template v-else><dt>点击实体</dt><dd>展开关联，查看详情</dd></template>
         <dt>打开关系标签</dt><dd>点击标签查看原文证据</dd>
         <dt>拖动实体</dt><dd>调整位置</dd>
         <dt>拖动画布</dt><dd>平移视图</dd>

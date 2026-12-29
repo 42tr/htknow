@@ -2,13 +2,14 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { coreGraph, neighborsOf, neighborPage } from '../graphView.js'
 
 // Exercise the component's actual data-loading code without a browser or canvas renderer.
 function component(api = {}) {
   const source = readFileSync(new URL('./GraphVisualization.vue', import.meta.url), 'utf8')
     .match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
   const sandbox = {
-    api, console, AbortController, Math, Set, Map,
+    api, console, AbortController, Math, Set, Map, coreGraph, neighborsOf, neighborPage,
     ref: value => ({ value }), computed: get => ({ get value() { return get() } }),
     defineProps: spec => Object.fromEntries(Object.entries(spec).map(([key, value]) => [key, value.default])),
     defineEmits: () => () => {},
@@ -18,13 +19,71 @@ function component(api = {}) {
     globalThis.subject = {
       mergeSubgraph, loadGraphData, expandNode, allNodes, allEdges, truncated, loadError, loading,
       selectedEntityTypes, selectedRelationTypes, searchQuery, nodes, edges, clearFilters,
-      selectEdge, edgeEvidence, evidenceLoading,
+      selectEdge, edgeEvidence, evidenceLoading, selectNode, clearSelection, changeView,
+      visible, focused, overview, labelsVisible, toggleLabels, pages, page, canvas,
     }
   `, sandbox)
   return sandbox.subject
 }
 const node = id => ({ id, name: `实体${id}`, entity_type: '概念' })
 const edge = (id, source, target, type = '相关') => ({ id, source_id: source, target_id: target, relation_type: type })
+
+test('large graphs open on real branches and retain the full collection for search and focus', async () => {
+  let requests = 0
+  const c = component({
+    getSubgraph() { requests++ },
+    getEdgeEvidence: async id => [{ context: '证据' + id }],
+  })
+  const nodes = Array.from({ length: 184 }, (_, i) => node(i + 1))
+  const edges = Array.from({ length: 137 }, (_, i) => edge(i + 1, i + 1, i + 2))
+  c.mergeSubgraph({ nodes, edges, matched_ids: nodes.map(n => n.id), truncated: false }, true)
+  assert.equal(c.visible.value.nodes.length, 18)
+  assert.equal(c.labelsVisible.value, false)
+  c.toggleLabels()
+  c.toggleLabels()
+  c.changeView(true)
+  assert.equal(c.visible.value.nodes.length, 184)
+  assert.equal(c.visible.value.edges.length, 137)
+  c.changeView(false)
+  c.searchQuery.value = '实体121'
+  assert.equal(c.visible.value.nodes.length, 1)
+  c.selectNode(c.visible.value.nodes[0])
+  assert.equal(c.labelsVisible.value, true)
+  assert.equal(c.visible.value.nodes.length, 3)
+  assert.equal(c.visible.value.edges.length, 2)
+  await c.selectEdge(c.visible.value.edges[0], true)
+  assert.equal(c.edgeEvidence.value[0].context, '证据120')
+  assert.equal(c.focused.value.nodes.length, 3)
+  c.clearSelection()
+  assert.equal(c.searchQuery.value, '实体121')
+  assert.equal(c.visible.value.nodes.length, 1)
+  assert.equal(c.labelsVisible.value, false)
+  c.searchQuery.value = '实体184'
+  c.selectNode(c.visible.value.nodes[0])
+  assert.equal(c.focused.value, null)
+  assert.equal(c.visible.value.nodes[0].id, 184)
+  assert.equal(requests, 0)
+})
+
+test('relation filters exclude unrelated entities and focus honors filters across pages', () => {
+  const c = component()
+  const nodes = Array.from({ length: 42 }, (_, i) => node(i + 1))
+  const edges = Array.from({ length: 14 }, (_, i) => edge(i, 1, i + 2, i < 12 ? '使用' : '创建'))
+  c.mergeSubgraph({ nodes, edges, matched_ids: [], truncated: false }, true)
+  c.selectedRelationTypes.value = ['使用']
+  assert.equal(c.visible.value.nodes.length, 13)
+  c.canvas.value = { neighborLimit: 6 }
+  c.selectNode(c.visible.value.nodes[0])
+  assert.equal(c.pages.value, 2)
+  const first = c.visible.value
+  c.page.value = 1
+  const second = c.visible.value
+  assert.equal(second.nodes.length, 7)
+  assert.equal(second.nodes[0].id, 1)
+  const shown = new Set([...first.edges, ...second.edges])
+  assert.equal(shown.size, 12)
+  assert.ok([...shown].every(e => e.type === '使用'))
+})
 
 test('preserves directed parallel relations and distinct document evidence', () => {
   const c = component()

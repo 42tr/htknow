@@ -20,7 +20,7 @@ export function topicRegion(x, y, width = 700, height = 680) {
 
 // Compute in plain objects, once per visible topology. No reactive work or continuous
 // physics loop while the user reads a label. Coordinates are in CSS pixels.
-export function layoutGraph(nodes, edges, width, height) {
+export function layoutGraph(nodes, edges, width, height, centerId = null, ranked = false) {
   if (!nodes.length || width <= 0 || height <= 0) return []
   const points = nodes.map(node => ({ node, id: node.id, neighbors: new Set() }))
   const byId = new Map(points.map(p => [p.id, p]))
@@ -33,13 +33,40 @@ export function layoutGraph(nodes, edges, width, height) {
     b.neighbors.add(a.id)
     links.push([a, b])
   }
-  points.sort((a, b) => b.neighbors.size - a.neighbors.size || a.id - b.id)
+  // In the core view, ranks come from the entire graph, not just the 18
+  // displayed nodes. Preserve the same four topics as the home preview.
+  if (!ranked) points.sort((a, b) => b.neighbors.size - a.neighbors.size || a.id - b.id)
   const n = points.length
+  // Focus mode contains one entity and its immediate neighbors. Put every
+  // spoke on a separate bearing so a label can sit along each relationship.
+  const center = byId.get(centerId)
+  if (center) {
+    points.splice(points.indexOf(center), 1)
+    points.unshift(center)
+  }
+  if (center && n > 2) {
+    const compact = Math.min(width, height) < 430
+    const rx = width / 2 - Math.min(92, width * .15)
+    const ry = height / 2 - Math.min(58, Math.max(42, height * .17))
+    const tiny = width < 345 || height < 260
+    points.forEach((p, i) => {
+      p.primary = i === 0
+      p.r = p.primary ? (tiny ? 26 : compact ? 33 : 44) : compact ? 7 : 11
+      const angle = (i - .5) * 2 * Math.PI / (n - 1) - Math.PI / 2
+      // Four corners leave room for both text and arrows on short phones.
+      const x = Math.cos(angle), y = Math.sin(angle)
+      p.x = width / 2 + (i ? (n === 5 && tiny ? Math.sign(x) : x) * rx : 0)
+      p.y = height / 2 + (i ? (n === 5 && tiny ? Math.sign(y) : y) * ry : 0)
+      p.region = i === 0 ? 0 : topicRegion(p.x, p.y, width, height)
+    })
+    separateNodes(points, width, height)
+    return points
+  }
   const hub = points[0]
   const maxDegree = hub.neighbors.size
   const compact = Math.min(width, height) < 430
   const density = Math.min(1, Math.sqrt(width * height / (n * 20000)))
-  const primary = n === 1 || maxDegree >= 3 || (maxDegree === 2 && points[1].neighbors.size < 2)
+  const primary = !!center || n === 1 || maxDegree >= 3 || (maxDegree === 2 && points[1].neighbors.size < 2)
   const aspect = Math.max(.5, Math.min(2, width / height))
   const star = n > 3 && n <= 16 && maxDegree === n - 1 && links.length === n - 1
   const size = Math.sqrt(n)
@@ -128,9 +155,11 @@ function separateNodes(points, width, height) {
     let touched = false
     for (let i = 0; i < points.length; i++) {
       const a = points[i]
+      const roomForName = points.length > 36 && i < 4 && !a.primary && a.neighbors.size >= 3
+      const gap = roomForName ? Math.min(54, margin * 2.4) : margin
       for (let j = i + 1; j < points.length; j++) {
         const b = points[j]
-        const min = a.r + b.r + margin
+        const min = a.r + b.r + gap
         const dx = b.x - a.x, dy = b.y - a.y
         const sq = dx * dx + dy * dy
         if (sq >= min * min) continue
@@ -210,18 +239,29 @@ export function pointOnEdge({ x1, y1, x2, y2, cx, cy }, t) {
 }
 
 // Keep names ahead of relationship captions. A zoom or hover can reveal hidden labels.
-export function placeLabels(points, paths, width, height, focusId, showRelations) {
-  const occupied = points.map(p => ({ x: p.x, y: p.y, w: p.r + 4, h: p.r + 4 }))
+export function placeLabels(points, paths, width, height, focusId, showRelations, zoom = 1) {
+  const occupied = []
   const reserve = (x, y, w, h) => {
     if (x - w < 0 || x + w > width || y - h < 0 || y + h > height) return false
+    // A caption can fit diagonally beside a circular node even when their
+    // axis-aligned bounding boxes touch, especially on narrow screens.
+    if (points.some(p => {
+      const dx = Math.max(0, Math.abs(p.x - x) - w), dy = Math.max(0, Math.abs(p.y - y) - h)
+      return dx * dx + dy * dy < (p.r + 4) ** 2
+    })) return false
     if (occupied.some(b => Math.abs(x - b.x) < w + b.w && Math.abs(y - b.y) < h + b.h)) return false
     occupied.push({ x, y, w, h })
     return true
   }
   const current = points.find(p => p.id === focusId)
   const priority = p => p === current ? 2 : current?.neighbors.has(p.id) ? 1 : 0
+  // Keep the dense overview readable. A hovered entity and its neighbors
+  // always get priority, and zooming in progressively reveals more names.
+  const dense = points.length > 36
+  let remaining = dense ? Math.max(6, Math.floor(width * height * zoom / 30000)) : Infinity
   for (const p of current ? [...points].sort((a, b) => priority(b) - priority(a)) : points) {
     if (p.inside || p.x < 0 || p.x > width || p.y < 0 || p.y > height) continue
+    if (dense && !priority(p) && (remaining <= 0 || (!p.neighbors.size && zoom < 1.5))) continue
     const w = p.textWidth / 2 + 4
     const x = Math.max(w, Math.min(width - w, p.x))
     const gap = Math.max(20, (p.px || 14) + 4)
@@ -229,18 +269,20 @@ export function placeLabels(points, paths, width, height, focusId, showRelations
     const above = p.y - p.r - gap
     const side = p.r + 8 + w
     const shift = w * .64
+    const aboveFirst = current && p.y < current.y - 20
     const candidates = [
-      { x, y: below }, { x, y: above },
+      { x, y: aboveFirst ? above : below }, { x, y: aboveFirst ? below : above },
       { x: p.x + side, y: p.y }, { x: p.x - side, y: p.y },
       { x: x + shift, y: below }, { x: x - shift, y: below },
       { x: x + shift, y: above }, { x: x - shift, y: above },
     ]
     p.label = candidates.find(pos => reserve(pos.x, pos.y, w, Math.max(10, p.px * .7 || 0)))
     if (!p.label && p === current) p.label = { x, y: below < height - 12 ? below : above }
+    if (p.label) remaining--
   }
   if (!showRelations) return
   for (const path of paths) {
-    if (current && !path.lit) continue
+    if (current && path.edge?.source.id !== current.id && path.edge?.target.id !== current.id) continue
     const w = path.textWidth / 2 + (width < 560 ? 10 : 13)
     for (const t of [.5, .37, .63, .26, .74]) {
       const { x, y } = pointOnEdge(path, t)
