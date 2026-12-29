@@ -1,10 +1,10 @@
 /**
  * 传输层适配：cm 的 knowledgeApi 经由 requestBridge 走到自研 request 客户端，
  * MCP App 里直接以 fetch 实现同一组选项（method/params/body/headers/responseType），
- * 返回 { data, status } 的 axios 风格响应，保持 knowledgeApi 与 view 层零改动。
+ * 视图直接读取 items、total 和 results 等字段，成功时返回响应正文。
  */
 
-import { resolveAccessToken } from "./identity";
+import { resolveAccessToken } from "./identity.js";
 
 function appendParams(url, params) {
   if (!params || typeof params !== "object") return url;
@@ -56,6 +56,5 @@ export async function httpRequest(options = {}) {
     throw error;
   }
 
-  const data = responseType === "blob" ? await response.blob() : await response.json();
-  return { data, status: response.status };
+  return responseType === "blob" ? response.blob() : response.json();
 }

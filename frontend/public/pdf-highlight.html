@@ -4,6 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PDF 原文高亮预览</title>
+    <script src="/viewer-theme.js"></script>
+    <link rel="stylesheet" href="/viewer-theme.css">
     <style>
       * {
         margin: 0;
@@ -34,12 +36,14 @@
         justify-content: center;
         height: 100%;
         font-family: system-ui, -apple-system, sans-serif;
-        color: #666;
+        color: var(--muted);
         font-size: 16px;
       }
 
       .error {
-        color: #c00;
+        padding: 24px;
+        text-align: center;
+        color: var(--danger);
       }
     </style>
   </head>
@@ -90,12 +94,12 @@
         const sliceId = params.get("slice_id") || params.get("sliceId");
 
         if (!fileId) {
-          showError("Missing file_id parameter");
+          showError("缺少文件编号，无法打开 PDF。");
           return;
         }
 
         if (!sliceId) {
-          showError("Missing slice_id parameter");
+          showError("缺少片段编号，无法定位原文。");
           return;
         }
 
@@ -128,7 +132,7 @@
           fetch(pdfUrl, { headers: HEADERS })
             .then((res) => {
               if (!res.ok) {
-                throw new Error(`Request failed: ${res.status}`);
+                throw new Error(`载入 PDF 失败，状态码 ${res.status}`);
               }
               return res.blob();
             })
@@ -141,7 +145,7 @@
               container.appendChild(iframe);
             })
             .catch((err) => {
-              showError(err.message || "Failed to load PDF");
+              showError(err.message || "无法载入 PDF，请重试。");
             });
         })();
       })();

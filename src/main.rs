@@ -158,9 +158,19 @@ async fn swagger_ui_handler() -> Html<&'static str> {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>HTKnow API Documentation</title>
+    <script src="/viewer-theme.js"></script>
+    <link rel="stylesheet" href="/viewer-theme.css">
     <link rel="stylesheet" href="/swagger-ui-assets/swagger-ui.css">
+    <link rel="stylesheet" href="/swagger-theme.css">
 </head>
 <body>
+    <div id="swagger-auth-config">
+        <strong>HTKnow API</strong>
+        <input type="text" id="auth-user-id" aria-label="用户 ID" placeholder="x-user-id">
+        <input type="text" id="auth-user-name" aria-label="用户名" placeholder="x-user-name">
+        <input type="text" id="auth-role" aria-label="角色" placeholder="x-role">
+        <button onclick="saveAuthConfig()">保存认证</button>
+    </div>
     <div id="swagger-ui"></div>
     <script src="/swagger-ui-assets/swagger-ui-bundle.js"></script>
     <script src="/swagger-ui-assets/swagger-ui-standalone-preset.js"></script>
@@ -183,12 +193,6 @@ async fn swagger_ui_handler() -> Html<&'static str> {
             });
         };
     </script>
-    <div id="swagger-auth-config" style="position:fixed;top:10px;right:80px;z-index:1000;background:#fff;padding:10px;border:1px solid #ddd;border-radius:4px;box-shadow:0 2px 5px rgba(0,0,0,0.1);">
-        <input type="text" id="auth-user-id" placeholder="x-user-id" style="width:80px;padding:4px;margin-right:5px;border:1px solid #ccc;border-radius:3px;">
-        <input type="text" id="auth-user-name" placeholder="x-user-name" style="width:100px;padding:4px;margin-right:5px;border:1px solid #ccc;border-radius:3px;">
-        <input type="text" id="auth-role" placeholder="x-role" style="width:60px;padding:4px;margin-right:5px;border:1px solid #ccc;border-radius:3px;">
-        <button onclick="saveAuthConfig()" style="padding:4px 10px;background:#007bff;color:#fff;border:none;border-radius:3px;cursor:pointer;">保存认证</button>
-    </div>
     <script>
         document.getElementById('auth-user-id').value = localStorage.getItem('swagger-x-user-id') || '1';
         document.getElementById('auth-user-name').value = localStorage.getItem('swagger-x-user-name') || 'testuser';

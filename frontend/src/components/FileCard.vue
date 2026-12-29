@@ -226,7 +226,7 @@ const handleTogglePublic = async (event) => {
       <div v-else class="w-0" aria-hidden="true"></div>
 
       <!-- Name, icon, tags & error -->
-      <div class="flex items-start gap-3 min-w-0 flex-1">
+      <div class="file-identity flex items-start gap-3 min-w-0 flex-1">
         <div
           class="file-resource-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
         >

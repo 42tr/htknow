@@ -1,14 +1,14 @@
 @layer base {
   :root,
   [data-theme='dark'] {
-    --cm-brand-primary: #00d3f3;
-    --cm-brand-secondary: #2b7fff;
-    --cm-brand-glow: #22d3ee73;
+    --cm-brand-primary: #65ead0;
+    --cm-brand-secondary: #89f4de;
+    --cm-brand-glow: #65ead028;
 
-    --cm-border-subtle: #ffffff0d;
-    --cm-border-default: #00b8db40;
-    --cm-border-strong: #00d3f380;
-    --cm-border-focus: #53eafd;
-    --cm-border-divider: #ffffff1a;
+    --cm-border-subtle: #243940;
+    --cm-border-default: #304951;
+    --cm-border-strong: #47877e;
+    --cm-border-focus: #65ead0;
+    --cm-border-divider: #2a3e46;
   }
 }

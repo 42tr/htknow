@@ -32,5 +32,5 @@ const children = computed(() => props.node.children || [])
   border-radius: 0.5rem;
 }
 
-.tree-row:hover { background: #f8f8f8; }
+.tree-row:hover { background: var(--color-hover); }
 </style>

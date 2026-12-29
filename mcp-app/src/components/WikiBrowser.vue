@@ -74,6 +74,8 @@ let pollTimer = null
 let requestSeq = 0
 
 const groups = computed(() => indexData.value?.groups || [])
+// 目录接口用 updated_at = 0 表示还没有生成总览，手工条目仍可阅读。
+const hasIndexPage = computed(() => indexData.value != null && indexData.value.updated_at !== 0)
 const intro = computed(() => indexData.value?.intro || '')
 const pendingTasks = computed(() => status.value?.pending_tasks || 0)
 const building = computed(() => pendingTasks.value > 0 || (status.value?.builds?.running || 0) > 0)
@@ -468,7 +470,7 @@ onMounted(async () => {
     await openPage(props.initialSlug)
     return
   }
-  if (!currentSlug.value) await openPage(INDEX_SLUG)
+  if (!currentSlug.value && hasIndexPage.value) await openPage(INDEX_SLUG)
   if (!detail.value) {
     const first = groups.value.flatMap((group) => group.items || [])[0]
     if (first) await openPage(first.slug)
@@ -583,7 +585,7 @@ onBeforeUnmount(() => {
 
               <!-- Normal tree -->
               <template v-else>
-                <button class="mb-1 flex w-full cursor-pointer items-center rounded-md border border-transparent px-2.5 py-2 text-left text-sm font-medium transition hover:border-cm-default hover:bg-cm-surface" :class="{ 'border-cm-focus bg-cm-accent-soft text-cm-heading': currentSlug === INDEX_SLUG, 'text-cm-primary': currentSlug !== INDEX_SLUG }" @click="openPage(INDEX_SLUG)">
+                <button v-if="hasIndexPage" class="mb-1 flex w-full cursor-pointer items-center rounded-md border border-transparent px-2.5 py-2 text-left text-sm font-medium transition hover:border-cm-default hover:bg-cm-surface" :class="{ 'border-cm-focus bg-cm-accent-soft text-cm-heading': currentSlug === INDEX_SLUG, 'text-cm-primary': currentSlug !== INDEX_SLUG }" @click="openPage(INDEX_SLUG)">
                   总览
                 </button>
                 <div v-for="group in groups" :key="group.page_type" class="mb-1">
@@ -600,9 +602,7 @@ onBeforeUnmount(() => {
                   </ul>
                 </div>
                 <p v-if="loadingIndex" class="py-4 text-center text-xs text-cm-tertiary">正在加载目录…</p>
-                <p v-else-if="!hasPages" class="px-3 py-4 text-center text-xs leading-relaxed text-cm-tertiary">
-                  还没有 Wiki 条目。在「设置」中开启后，重新解析或点击「重建全库」即可生成。
-                </p>
+                <p v-else-if="!hasPages" class="px-3 py-4 text-center text-xs leading-relaxed text-cm-tertiary">暂无 Wiki 条目</p>
               </template>
             </div>
           </aside>
@@ -763,9 +763,9 @@ onBeforeUnmount(() => {
               </section>
             </template>
 
-            <div v-else-if="!error" class="flex h-full flex-col items-center justify-center text-center">
+            <div v-else-if="!error && !loadingIndex" class="flex h-full flex-col items-center justify-center text-center">
               <h3 class="m-0 text-lg font-semibold text-cm-heading">还没有内容</h3>
-              <p class="m-0 mt-2 text-sm text-cm-tertiary">Wiki 会在文档解析完成后自动生成；也可以在「设置」里手动触发重建。</p>
+              <p class="m-0 mt-2 text-sm text-cm-tertiary">{{ canEdit ? '点击「新建条目」开始编写，或在「设置」中开启 Wiki 自动生成。' : '知识库发布 Wiki 条目后，就能在这里阅读。' }}</p>
             </div>
           </div>
         </div>

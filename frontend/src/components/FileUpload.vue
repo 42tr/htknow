@@ -114,7 +114,7 @@ const handleUpload = async () => {
 </script>
 
 <template>
-  <div class="max-w-2xl mx-auto p-6">
+  <div class="upload-form max-w-2xl mx-auto p-6">
     <!-- Knowledge Base Select -->
     <div class="bg-white rounded-xl p-5 border border-slate-200 mb-4">
       <label class="block text-sm font-medium text-slate-700 mb-2">
@@ -256,7 +256,7 @@ const handleUpload = async () => {
     <!-- Drop Zone -->
     <div
       :class="[
-        'bg-white rounded-xl border-2 border-dashed p-8 text-center transition-all duration-200',
+        'drop-zone rounded-xl border-2 border-dashed p-8 text-center transition-all duration-200',
         isDragging
           ? 'border-blue-500 bg-blue-50'
           : 'border-slate-200 hover:border-slate-300',
@@ -265,13 +265,13 @@ const handleUpload = async () => {
       @dragleave.prevent="isDragging = false"
       @drop.prevent="handleDrop"
     >
-      <div class="w-14 h-14 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4">
+      <div class="upload-symbol w-14 h-14 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4">
         <svg class="w-7 h-7 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
         </svg>
       </div>
       <p class="text-slate-600 mb-2 text-sm">拖拽文件到这里，或</p>
-      <label class="secondary-button cursor-pointer">
+      <label class="primary-button cursor-pointer">
         选择文件
         <input type="file" multiple class="hidden" @change="handleFileSelect" />
       </label>

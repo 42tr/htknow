@@ -76,6 +76,8 @@ let pollTimer = null
 let requestSeq = 0
 
 const groups = computed(() => indexData.value?.groups || [])
+// 目录接口用 updated_at = 0 表示还没有生成总览，手工条目仍可阅读。
+const hasIndexPage = computed(() => indexData.value != null && indexData.value.updated_at !== 0)
 const intro = computed(() => indexData.value?.intro || '')
 const pendingTasks = computed(() => status.value?.pending_tasks || 0)
 const building = computed(() => pendingTasks.value > 0 || (status.value?.builds?.running || 0) > 0)
@@ -568,7 +570,7 @@ onMounted(async () => {
     await openPage(props.initialSlug)
     return
   }
-  if (!currentSlug.value) await openPage(INDEX_SLUG)
+  if (!currentSlug.value && hasIndexPage.value) await openPage(INDEX_SLUG)
   if (!detail.value) {
     const first = groups.value.flatMap((group) => group.items || [])[0]
     if (first) await openPage(first.slug)
@@ -697,7 +699,7 @@ onBeforeUnmount(() => {
             </ul>
 
             <template v-else>
-              <button class="wiki-tree-item wiki-index-entry" :class="{ active: currentSlug === INDEX_SLUG }" @click="openPage(INDEX_SLUG)">
+              <button v-if="hasIndexPage" class="wiki-tree-item wiki-index-entry" :class="{ active: currentSlug === INDEX_SLUG }" @click="openPage(INDEX_SLUG)">
                 <span class="wiki-tree-title">总览</span>
               </button>
               <div v-for="group in groups" :key="group.page_type" class="wiki-group">
@@ -713,9 +715,7 @@ onBeforeUnmount(() => {
                 </ul>
               </div>
               <p v-if="loadingIndex" class="wiki-empty-line">正在加载目录…</p>
-              <p v-else-if="!hasPages" class="wiki-empty-line">
-                还没有 Wiki 条目。在「设置」中开启后，重新解析或点击「重建全库」即可生成。
-              </p>
+              <p v-else-if="!hasPages" class="wiki-empty-line">暂无 Wiki 条目</p>
             </template>
           </aside>
 
@@ -907,9 +907,10 @@ onBeforeUnmount(() => {
                 </div>
               </section>
             </template>
-            <div v-else-if="!error" class="wiki-empty">
+            <div v-else-if="!error && !loadingIndex" class="wiki-empty">
               <h3>还没有内容</h3>
-              <p>Wiki 会在文档解析完成后自动生成；也可以在「设置」里手动触发重建。</p>
+              <p v-if="canEdit">点击「新建条目」开始编写，或在「设置」中开启 Wiki 自动生成。</p>
+              <p v-else>知识库发布 Wiki 条目后，就能在这里阅读。</p>
             </div>
             </template>
           </div>

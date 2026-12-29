@@ -57,9 +57,10 @@ export const vDialog = {
     }
     el.tabIndex = -1
     el.addEventListener('keydown', handleKey)
-    const frame = requestAnimationFrame(() => (controls()[0] || el).focus())
+    // Accept keyboard input as soon as the opening transition starts.
+    const initialFocus = controls()[0] || el
+    initialFocus.focus({ preventScroll: true })
     el._dialogCleanup = () => {
-      cancelAnimationFrame(frame)
       el.removeEventListener('keydown', handleKey)
       unlockScroll()
       if (previous?.isConnected) previous.focus()

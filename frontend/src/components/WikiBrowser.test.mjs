@@ -73,7 +73,7 @@ test('extractHeadings collects h1-h3 outside fenced code blocks and cleans wiki 
   )
 })
 
-test('search deep link opens the requested page without falling back to the index', async () => {
+async function pagesOpenedOnMount({ initialSlug = '', groups = [], updatedAt = 0 } = {}) {
   const source = readFileSync(new URL('./WikiBrowser.vue', import.meta.url), 'utf8')
     .match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
   const opened = []
@@ -81,12 +81,12 @@ test('search deep link opens the requested page without falling back to the inde
   const sandbox = {
     ref: (value) => ({ value }),
     computed: (get) => ({ get value() { return get() } }),
-    defineProps: () => ({ kbId: 7, initialSlug: 'concept/orbit' }),
+    defineProps: () => ({ kbId: 7, initialSlug }),
     defineEmits: () => () => {},
     watch() {}, onBeforeUnmount() {}, onMounted: (handler) => { mounted = handler },
     document: { querySelector: () => null },
     api: {
-      getWikiIndex: async () => ({ groups: [] }),
+      getWikiIndex: async () => ({ groups, updated_at: updatedAt }),
       getWikiStatus: async () => ({}),
       getWikiConfig: async () => ({}),
       getWikiPage: async (kbId, slug) => {
@@ -97,5 +97,20 @@ test('search deep link opens the requested page without falling back to the inde
   }
   vm.runInNewContext(source, sandbox)
   await mounted()
+  return opened
+}
+
+test('search deep link opens the requested page without falling back to the index', async () => {
+  const opened = await pagesOpenedOnMount({ initialSlug: 'concept/orbit', updatedAt: 10 })
   assert.deepEqual(opened, [[7, 'concept/orbit']])
+})
+
+test('an empty Wiki displays the empty state without fetching a missing index', async () => {
+  assert.deepEqual(await pagesOpenedOnMount(), [])
+})
+
+test('manual entries open directly until a Wiki index exists', async () => {
+  const groups = [{ page_type: 'concept', items: [{ slug: 'concept/orbit' }] }]
+  assert.deepEqual(await pagesOpenedOnMount({ groups }), [[7, 'concept/orbit']])
+  assert.deepEqual(await pagesOpenedOnMount({ groups, updatedAt: 10 }), [[7, 'index']])
 })

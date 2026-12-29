@@ -26,12 +26,12 @@ test('theme applies dark/light dataset, updates theme-color meta, and persists',
   })
 
   const { theme, applyTheme, toggleTheme } = await import('./theme.js?case=toggle')
-  assert.equal(theme.value, 'light')
+  assert.equal(theme.value, 'dark')
 
   applyTheme('dark')
   assert.equal(theme.value, 'dark')
   assert.equal(docEl.dataset.theme, 'dark')
-  assert.equal(metaAttrs.content, '#0f172a')
+  assert.equal(metaAttrs.content, '#0b151b')
   assert.equal(storage.get('htknow.theme'), 'dark')
 
   toggleTheme()

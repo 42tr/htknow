@@ -30,12 +30,12 @@
     <main
       :class="[
         'grid min-h-0 bg-cm-canvas max-[980px]:grid-cols-1',
-        embedded ? 'h-full grid-cols-[360px_minmax(0,1fr)]' : 'h-[calc(100vh-60px)] grid-cols-[360px_minmax(0,1fr)]'
+        embedded ? 'h-full grid-cols-[300px_minmax(0,1fr)]' : 'h-[calc(100vh-60px)] grid-cols-[300px_minmax(0,1fr)]'
       ]"
     >
-      <aside class="min-h-0 overflow-auto border-r border-cm-divider bg-cm-sidebar px-4 py-[18px] max-[980px]:h-[280px] max-[980px]:border-b max-[980px]:border-r-0 max-[980px]:border-cm-divider">
+      <aside class="space-directory min-h-0 overflow-auto border-r border-cm-divider bg-cm-sidebar px-4 py-[18px] max-[980px]:h-[280px] max-[980px]:border-b max-[980px]:border-r-0 max-[980px]:border-cm-divider">
         <section class="mb-4 flex items-center justify-between">
-          <h2 class="m-0 text-lg">知识空间</h2>
+          <h2 class="m-0 text-lg font-semibold">知识空间</h2>
           <button :class="getPanelButtonClasses(true, 'px-3.5 py-1.5')" @click="openCreateDialog">+ 新建</button>
         </section>
 
@@ -55,7 +55,7 @@
             <span class="text-cm-accent">▣</span>
             <span class="min-w-0">
               <span class="block overflow-hidden text-ellipsis whitespace-nowrap font-bold">{{ channelKbName(kb.name) }}</span>
-              <span class="block overflow-hidden text-ellipsis whitespace-nowrap text-cm-tertiary">频道 · {{ kb.file_count || 0 }} 文档</span>
+              <span class="mt-1 block truncate text-[13px] text-cm-tertiary">频道 · {{ kb.file_count || 0 }} 文档</span>
             </span>
             <span class="inline-flex items-center gap-1.5 opacity-70 group-hover:opacity-100">
               <span :class="getKnowledgeActionClasses()" title="编辑" @click.stop="openEditDialog(kb)">
@@ -87,7 +87,7 @@
             <span class="text-cm-accent">▣</span>
             <span class="min-w-0">
               <span class="block overflow-hidden text-ellipsis whitespace-nowrap font-bold">{{ kb.name }}</span>
-              <span class="block overflow-hidden text-ellipsis whitespace-nowrap text-cm-tertiary">全平台公开 · {{ kb.file_count || 0 }} 文档</span>
+              <span class="mt-1 block truncate text-[13px] text-cm-tertiary">全平台公开 · {{ kb.file_count || 0 }} 文档</span>
             </span>
             <span class="inline-flex items-center gap-1.5 opacity-70 group-hover:opacity-100">
               <span :class="getKnowledgeActionClasses()" title="编辑" @click.stop="openEditDialog(kb)">
@@ -119,7 +119,7 @@
             <span class="text-cm-info">▤</span>
             <span class="min-w-0">
               <span class="block overflow-hidden text-ellipsis whitespace-nowrap font-bold">{{ kb.name }}</span>
-              <span class="block overflow-hidden text-ellipsis whitespace-nowrap text-cm-tertiary">仅自己可见 · {{ kb.file_count || 0 }} 文档</span>
+              <span class="mt-1 block truncate text-[13px] text-cm-tertiary">仅自己可见 · {{ kb.file_count || 0 }} 文档</span>
             </span>
             <span class="inline-flex items-center gap-1.5 opacity-70 group-hover:opacity-100">
               <span :class="getKnowledgeActionClasses()" title="编辑" @click.stop="openEditDialog(kb)">
@@ -151,20 +151,20 @@
       <section
         :class="[
           'min-h-0 overflow-auto bg-cm-canvas px-7 pb-10 pt-[22px] text-cm-primary max-[980px]:p-4',
-          embedded ? 'max-[980px]:h-[calc(100vh-396px)]' : 'max-[980px]:h-[calc(100vh-340px)]'
+          embedded ? 'max-[980px]:h-[calc(100vh-280px)]' : 'max-[980px]:h-[calc(100vh-340px)]'
         ]"
       >
-        <section class="flex justify-between gap-5 border-b border-cm-divider bg-transparent px-5 py-[18px] max-[980px]:flex-col">
-          <div>
-            <div class="flex items-center gap-2.5">
+        <section class="space-heading flex justify-between gap-5 border border-cm-default px-5 py-[18px] max-[980px]:flex-col">
+          <div class="min-w-0 [overflow-wrap:anywhere]">
+            <div class="flex flex-wrap items-center gap-2.5">
               <span class="text-[22px] text-cm-accent">▣</span>
-              <h1 class="m-0 text-xl">{{ channelKbName(selectedDetail?.name || selectedKb?.name) || '知识库' }}</h1>
+              <h1 class="m-0 text-xl font-semibold break-all">{{ channelKbName(selectedDetail?.name || selectedKb?.name) || '知识库' }}</h1>
               <span :class="getVisibilityPillClasses()">{{ isSelectedPublic ? '可检索' : '私有' }}</span>
               <span class="rounded-[7px] border border-cm-default bg-cm-surface-muted px-2 py-0.5 text-xs text-cm-tertiary">{{ isSelectedPublic ? '全平台公开' : '仅自己可见' }}</span>
             </div>
             <p class="ml-8 mt-1.5 text-cm-tertiary">{{ selectedDetail?.description || selectedKb?.description || '暂无描述' }}</p>
           </div>
-          <div class="flex items-center gap-2.5">
+          <div class="flex shrink-0 items-center gap-2.5">
             <button :class="getPanelButtonClasses(false, 'h-[38px] px-3.5')" @click="reparseSelected" :disabled="!selectedKbId || actionLoading">重新解析</button>
             <!-- <button :class="getPanelButtonClasses(false, 'h-[38px] px-3.5')" @click="openWiki" :disabled="!selectedKbId">Wiki</button> -->
             <!-- <button :class="getPanelButtonClasses(false, 'h-[38px] px-3.5')" @click="openEditDialog" :disabled="!selectedKbId">设置</button> -->
@@ -224,8 +224,8 @@
         >
           <input ref="fileInputRef" type="file" multiple class="hidden" @change="handleFilePicked" />
           <div class="text-[44px] leading-none text-cm-accent">⇧</div>
-          <strong class="text-cm-heading">拖拽文件到此处，或<button class="mx-1 cursor-pointer border-0 bg-transparent font-inherit font-extrabold text-cm-accent" @click="fileInputRef?.click()">点击选择批量上传</button></strong>
-          <span class="text-cm-tertiary">支持 PDF / Word / Excel / Markdown / TXT，单文件建议不超过 50MB</span>
+          <strong class="text-center text-cm-heading"><span class="max-[640px]:hidden">拖拽文件到此处，或</span><button class="mx-1 cursor-pointer border-0 bg-transparent font-inherit font-extrabold text-cm-accent" @click="fileInputRef?.click()">点击选择批量上传</button></strong>
+          <span class="px-4 text-center text-sm text-cm-tertiary">支持 PDF / Word / Excel / Markdown / TXT，单文件建议不超过 50MB</span>
         </section>
 
         <section class="mt-[22px] rounded-[10px] border border-cm-default bg-cm-surface p-5">
@@ -242,10 +242,10 @@
               <span>检索结果 {{ searchResults.length }} 条</span>
               <button type="button" class="h-7 w-7 cursor-pointer rounded-md border border-cm-default bg-cm-surface-muted text-cm-secondary transition hover:border-cm-focus hover:text-cm-heading" title="关闭检索结果" @click="clearSearchResults">×</button>
             </div>
-            <article v-for="item in searchResults" :key="item.id" class="rounded-lg border border-cm-default bg-cm-surface-muted px-3.5 py-3">
+            <article v-for="item in searchResults" :key="item.wiki ? 'wiki-' + item.wiki.page.id : item.id" class="min-w-0 rounded-lg border border-cm-default bg-cm-surface-muted px-3.5 py-3">
               <div class="flex items-center justify-between gap-3.5">
-                <strong>{{ item.file?.filename || `切片 #${item.id}` }}</strong>
-                <span class="text-xs text-cm-accent">{{ formatScore(item.score) }}</span>
+                <strong class="break-all">{{ item.wiki?.page?.title || item.file?.filename || `切片 #${item.id}` }}</strong>
+                <span class="shrink-0 text-xs text-cm-accent">{{ formatScore(item.score) }}</span>
               </div>
               <p class="my-2 overflow-hidden text-cm-primary [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:3]">{{ item.content }}</p>
               <small class="text-cm-tertiary">{{ item.kb?.name || selectedDetail?.name || '知识库' }}</small>
@@ -254,7 +254,7 @@
         </section>
 
         <section class="mt-[22px] rounded-[10px] border border-cm-default bg-cm-surface p-5">
-          <div class="mb-3 flex items-center justify-between gap-[18px]">
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-x-[18px] gap-y-1">
             <h2 class="m-0 text-lg text-cm-heading">
               文档列表<span v-if="activeChannelTagLabel"> · {{ activeChannelTagLabel }}</span> ({{ documentTotal }})
             </h2>
@@ -271,12 +271,13 @@
             <div
               v-for="file in files"
               :key="file.id"
-              class="grid min-h-[52px] grid-cols-[24px_minmax(0,1fr)_86px_96px_32px_32px_32px_32px] items-center gap-2.5 border-b border-cm-divider max-[980px]:grid-cols-[24px_minmax(0,1fr)_68px_74px] max-[980px]:[&>button]:hidden"
+              class="grid min-h-[52px] grid-cols-[24px_minmax(0,1fr)_86px_96px_158px] items-center gap-2.5 border-b border-cm-divider max-[640px]:grid-cols-[1fr_1fr_auto] max-[640px]:py-3"
             >
-              <span class="text-cm-secondary">▤</span>
-              <span class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap" :title="file.filename">{{ cleanFilename(file.filename) }}</span>
-              <span class="text-cm-tertiary">{{ formatSize(file.size) }}</span>
+              <span class="text-cm-secondary max-[640px]:hidden">▤</span>
+              <span class="min-w-0 truncate max-[640px]:col-span-2" :title="file.filename">{{ cleanFilename(file.filename) }}</span>
+              <span class="text-cm-tertiary max-[640px]:col-start-1 max-[640px]:row-start-2 max-[640px]:text-sm">{{ formatSize(file.size) }}</span>
               <span
+                class="whitespace-nowrap max-[640px]:justify-self-end"
                 :class="getDocumentStatusClasses(file.status)"
               >
                 <el-icon class="leading-none"><component :is="statusMeta(file.status).icon" /></el-icon>
@@ -289,15 +290,17 @@
                   <span class="block max-h-[200px] overflow-auto overscroll-contain break-words font-mono text-xs leading-[1.45] text-cm-primary [user-select:text]">{{ failureLogTitle(file) }}</span>
                 </span>
               </span>
-              <button v-if="isCompletedStatus(file.status)" :class="getDocumentActionButtonClasses()" title="查看切片" @click="openSlicesDialog(file)">▤</button>
-              <button :class="getDocumentActionButtonClasses()" title="下载" @click="downloadFile(file)">⇩</button>
-              <button :class="getDocumentActionButtonClasses()" title="重新解析" @click="reparseFile(file)">↻</button>
-              <button :class="getDocumentActionButtonClasses()" title="删除" @click="removeFile(file)">⌫</button>
+              <div class="flex justify-end gap-2.5 max-[640px]:col-span-2">
+                <button v-if="isCompletedStatus(file.status)" :class="getDocumentActionButtonClasses()" title="查看切片" aria-label="查看切片" @click="openSlicesDialog(file)">▤</button>
+                <button :class="getDocumentActionButtonClasses()" title="下载" aria-label="下载" @click="downloadFile(file)">⇩</button>
+                <button :class="getDocumentActionButtonClasses()" title="重新解析" aria-label="重新解析" @click="reparseFile(file)">↻</button>
+                <button :class="getDocumentActionButtonClasses()" title="删除" aria-label="删除" @click="removeFile(file)">⌫</button>
+              </div>
             </div>
           </div>
-          <div v-if="!detailLoading && documentTotal > documentPageSize" class="mt-3.5 flex items-center justify-between gap-3 border-t border-cm-divider pt-3.5 text-[13px] text-cm-tertiary">
+          <div v-if="!detailLoading && documentTotal > documentPageSize" class="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-cm-divider pt-3.5 text-[13px] text-cm-tertiary">
             <span>第 {{ documentPage }} / {{ documentPageCount }} 页</span>
-            <div class="inline-flex items-center gap-2">
+            <div class="inline-flex flex-wrap items-center gap-2">
               <button type="button" :class="getPaginationButtonClasses()" :disabled="documentPage <= 1" @click="changeDocumentPage(documentPage - 1)">上一页</button>
               <button
                 v-for="pageItem in documentPageItems"
@@ -591,7 +594,7 @@ const getDocumentStatusClasses = (status) => {
 }
 
 const getDocumentActionButtonClasses = () =>
-  'h-[30px] w-[30px] cursor-pointer rounded-lg border border-cm-default bg-cm-surface text-cm-accent transition hover:border-cm-focus hover:text-cm-heading'
+  'size-[30px] cursor-pointer rounded-lg border border-cm-default bg-cm-surface text-cm-accent transition hover:border-cm-focus hover:text-cm-heading max-[640px]:size-9'
 
 const getPaginationButtonClasses = (active = false) => [
   'h-[30px] min-w-8 cursor-pointer rounded-md border px-2.5 text-cm-accent transition disabled:cursor-not-allowed disabled:opacity-55',

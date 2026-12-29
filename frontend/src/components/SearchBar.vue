@@ -183,9 +183,14 @@ const askPrompt = (text) => {
   handleSubmit()
 }
 
-if (typeof defineExpose === 'function') {
-  defineExpose({ askPrompt })
+const editor = ref(null)
+const scopeId = computed(() => localSelectedKb.value?.id ?? null)
+const fillPrompt = (text) => {
+  query.value = text
+  editor.value?.focus()
 }
+
+defineExpose({ askPrompt, fillPrompt, scopeId })
 </script>
 
 <template>
@@ -204,33 +209,30 @@ if (typeof defineExpose === 'function') {
       @dragleave.prevent="isDragOver = false"
       @drop.prevent="handleDrop"
     >
-      <!-- Search input row -->
-      <div class="flex items-center gap-3 px-4 py-3 sm:px-5">
-        <div
-          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500"
-        >
-          <svg
-            class="h-5 w-5"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="1.8"
-              d="m21 21-4.35-4.35m1.35-5.15a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z"
-            />
-          </svg>
-        </div>
+      <div class="composer-input">
         <textarea
+          ref="editor"
           v-model="query"
           rows="2"
           aria-label="问题或搜索内容"
-          :placeholder="imageFile ? '补充图片描述（可选）' : '向知识库提问，或点击「仅搜索」查找资料'"
+          :placeholder="imageFile ? '补充图片描述（可选）' : '向知识库提问，或搜索资料…'"
           class="min-w-0 max-h-48 flex-1 resize-y border-0 bg-transparent px-0 text-base text-slate-800 shadow-none outline-none placeholder:text-slate-400 focus:ring-0"
           @keydown="handleKeydown"
         />
+      </div>
+      <div class="composer-tools">
+        <!-- Scope chip -->
+        <button
+          type="button"
+          class="search-scope-chip"
+          @click="showKbSelector = true"
+        >
+          <svg class="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+          </svg>
+          <span class="truncate">{{ localSelectedKb.name }}</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
         <input
           ref="imageInput"
           type="file"
@@ -252,7 +254,12 @@ if (typeof defineExpose === 'function') {
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="m21 15-5-5L5 19" />
           </svg>
         </button>
-        <button type="button" class="secondary-button shrink-0" :disabled="!canSubmit" @click="handleSearch">仅搜索</button>
+        <button type="button" class="search-only" :disabled="!canSubmit" @click="handleSearch">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+          </svg>
+          仅搜索
+        </button>
         <button
           type="button"
           :disabled="!canSubmit"
@@ -276,20 +283,10 @@ if (typeof defineExpose === 'function') {
         </button>
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/60 px-4 py-2 sm:px-5">
-        <span class="text-xs text-slate-400">Enter 发送 · Shift+Enter 换行 · 支持上传/粘贴/拖拽图片搜索<span v-if="!imageFile && query.length" :class="{ 'text-red-600': [...query.trim()].length > 4000 }"> · {{ [...query.trim()].length }}/4000</span></span>
-        <!-- Scope chip -->
-        <button
-          type="button"
-          class="search-scope-chip"
-          @click="showKbSelector = true"
-        >
-          <svg class="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-          </svg>
-          {{ localSelectedKb.name }}
-        </button>
-      </div>
+      <p v-if="query.length && !imageFile" class="px-4 pb-3 text-xs text-slate-400">
+        Enter 发送 · Shift+Enter 换行
+        <span :class="{ 'text-red-600': [...query.trim()].length > 4000 }">{{ [...query.trim()].length }}/4000</span>
+      </p>
 
       <div
         v-if="imageFile"
@@ -317,7 +314,7 @@ if (typeof defineExpose === 'function') {
       <button
         v-for="term in history"
         :key="term"
-        class="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600 hover:bg-slate-50 hover:border-slate-300 transition"
+        class="truncate max-w-full rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600 hover:bg-slate-50 hover:border-slate-300 transition"
         @click="
           () => {
             query = term

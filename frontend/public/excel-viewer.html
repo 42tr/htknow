@@ -4,6 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Excel 查看器</title>
+    <script src="/viewer-theme.js"></script>
+    <link rel="stylesheet" href="/viewer-theme.css">
     <style>
       * {
         margin: 0;
@@ -15,7 +17,7 @@
         width: 100%;
         height: 100%;
         font-family: system-ui, -apple-system, sans-serif;
-        background: #f5f5f5;
+        background: var(--canvas);
       }
 
       #app {
@@ -25,8 +27,10 @@
       }
 
       .header {
-        background: #fff;
-        border-bottom: 1px solid #e0e0e0;
+        gap: 12px;
+        overflow-wrap: anywhere;
+        background: linear-gradient(120deg, var(--subtle), var(--panel));
+        border-bottom: 1px solid var(--border);
         padding: 12px 20px;
         display: flex;
         align-items: center;
@@ -37,18 +41,18 @@
       .header h1 {
         font-size: 16px;
         font-weight: 600;
-        color: #333;
+        color: var(--ink);
       }
 
       .header .meta {
         font-size: 13px;
-        color: #666;
+        color: var(--muted);
       }
 
       .sheet-tabs {
         display: flex;
-        background: #fff;
-        border-bottom: 1px solid #e0e0e0;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
         padding: 0 20px;
         gap: 4px;
         flex-shrink: 0;
@@ -58,7 +62,7 @@
       .sheet-tab {
         padding: 10px 20px;
         font-size: 14px;
-        color: #666;
+        color: var(--muted);
         background: none;
         border: none;
         border-bottom: 2px solid transparent;
@@ -68,13 +72,13 @@
       }
 
       .sheet-tab:hover {
-        color: #333;
-        background: #f5f5f5;
+        color: var(--ink);
+        background: var(--canvas);
       }
 
       .sheet-tab.active {
-        color: #1a73e8;
-        border-bottom-color: #1a73e8;
+        color: var(--accent);
+        border-bottom-color: var(--accent);
         font-weight: 500;
       }
 
@@ -85,8 +89,9 @@
       }
 
       .table-container {
-        background: #fff;
-        border-radius: 8px;
+        background: var(--panel);
+        border-radius: 16px;
+        border: 1px solid var(--border);
         box-shadow: 0 1px 3px rgba(0,0,0,0.1);
         overflow-x: auto;
       }
@@ -99,7 +104,7 @@
       }
 
       thead {
-        background: #f8f9fa;
+        background: var(--raised);
         position: sticky;
         top: 0;
         z-index: 1;
@@ -109,36 +114,36 @@
         padding: 12px 16px;
         text-align: left;
         font-weight: 600;
-        color: #333;
-        border-bottom: 1px solid #e0e0e0;
+        color: var(--ink);
+        border-bottom: 1px solid var(--border);
         white-space: nowrap;
       }
 
       td {
         padding: 10px 16px;
-        color: #444;
-        border-bottom: 1px solid #f0f0f0;
+        color: var(--ink);
+        border-bottom: 1px solid var(--border);
       }
 
       tbody tr:hover {
-        background: #f8f9fa;
+        background: var(--raised);
       }
 
       tbody tr.highlighted {
-        background: #fff3cd !important;
+        background: var(--mark) !important;
       }
 
       tbody tr.highlighted td {
         font-weight: 500;
-        color: #856404;
+        color: var(--highlight);
       }
 
       .row-num {
-        color: #999;
+        color: var(--muted);
         font-size: 12px;
         text-align: center;
         width: 50px;
-        border-right: 1px solid #e0e0e0;
+        border-right: 1px solid var(--border);
       }
 
       .loading, .error {
@@ -147,19 +152,21 @@
         align-items: center;
         justify-content: center;
         height: 100%;
-        color: #666;
+        color: var(--muted);
         gap: 12px;
       }
 
       .error {
-        color: #c00;
+        padding: 24px;
+        text-align: center;
+        color: var(--danger);
       }
 
       .spinner {
         width: 32px;
         height: 32px;
-        border: 3px solid #e0e0e0;
-        border-top-color: #1a73e8;
+        border: 3px solid var(--border);
+        border-top-color: var(--accent);
         border-radius: 50%;
         animation: spin 0.8s linear infinite;
       }
@@ -169,12 +176,12 @@
       }
 
       .truncated-banner {
-        background: #fff3cd;
-        color: #856404;
+        background: var(--mark);
+        color: var(--highlight);
         padding: 10px 20px;
         font-size: 13px;
         text-align: center;
-        border-bottom: 1px solid #ffeaa7;
+        border-bottom: 1px solid var(--border);
       }
     </style>
   </head>
@@ -302,7 +309,7 @@
             if (targetRow > 0) {
               const highlighted = document.querySelector("tr.highlighted");
               if (highlighted) {
-                highlighted.scrollIntoView({ behavior: "smooth", block: "center" });
+                highlighted.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "center" });
               }
             }
           };
@@ -314,7 +321,7 @@
           app.innerHTML = `
             <div class="header">
               <h1>${escapeHtml(data.filename)}</h1>
-              <span class="meta">${data.sheets.length} 个 sheet</span>
+              <span class="meta">${data.sheets.length} 个工作表</span>
             </div>
             <div class="sheet-tabs">${tabsHtml}</div>
             <div class="content">

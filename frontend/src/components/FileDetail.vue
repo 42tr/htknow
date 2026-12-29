@@ -93,7 +93,7 @@ onBeforeUnmount(() => {
   <aside class="file-detail" aria-label="文件详情">
     <div class="panel-heading">
       <div>
-        <span class="eyebrow">DOCUMENT</span>
+        <span class="eyebrow">文件详情</span>
         <h2 :title="filename">{{ filename }}</h2>
       </div>
       <div class="detail-navigation">

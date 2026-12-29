@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTKnow · 界面预览</title>
+<style>
+* {box-sizing:border-box}
+body {background:#0b151b;color:#f1faf8;font:15px/1.6 system-ui,sans-serif;margin:0 auto;max-width:1560px;padding:4vw}
+h1 {font-size:clamp(24px,3vw,40px);margin:0}
+span {color:#65ead0}
+p {color:#a1bbc3;margin:6px 0 32px}
+main {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:28px}
+a {color:inherit;text-decoration:none;font-weight:550}
+img {display:block;width:100%;aspect-ratio:16/10;object-fit:contain;object-position:top center;background:#0b151b;border:1px solid #304951;border-radius:14px;margin:0 0 10px}
+a:hover img {border-color:#65ead0}
+</style>
+<h1><span>HTKnow</span> · 界面预览</h1>
+<p>以下为浏览器实拍截图，使用示例数据。点击图片查看原始尺寸。</p>
+<main>
+<script>
+for(const [name,title] of Object.entries({
+home:'首页',chat:'知识问答',preview:'检索与文件详情',upload:'上传文件',
+'../library':'知识库总览','../library-files':'知识库文件',graph:'关系图谱',wiki:'知识库 Wiki',
+dictionary:'词表与同义词',light:'浅色主题',phone:'移动端 Wiki','../library-mobile':'移动端知识库',
+excel:'Excel 预览',mcp:'MCP 知识空间',docs:'API 文档'
+})){
+ const a=document.createElement('a'),img=new Image()
+ a.href=img.src='screens/'+name+'.png'
+ img.alt=title
+ a.append(img,title)
+ document.querySelector('main').append(a)
+}
+</script>
+</main>
+</html>

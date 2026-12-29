@@ -1,0 +1,63 @@
+/* Loaded after Swagger UI. Keep the operation method colors and syntax highlighting. */
+#swagger-ui .topbar,
+#swagger-ui .scheme-container,
+#swagger-ui .dialog-ux .modal-ux,
+#swagger-ui .opblock .opblock-section-header {
+  background: var(--panel);
+  border-color: var(--border);
+  box-shadow: none;
+}
+#swagger-ui .topbar { background: linear-gradient(115deg, var(--subtle), var(--panel)); }
+#swagger-ui :is(.opblock, .models, .dialog-ux .modal-ux) { border-radius: 14px; }
+#swagger-ui :is(.models, .opblock-tag, .model-container, .modal-ux-header, th, td) {
+  border-color: var(--border);
+}
+#swagger-ui :is(h1, h2, h3, h4, h5, p, label, table, th, td, .model, .model-title,
+  .opblock-summary-description, .opblock-summary-path, .opblock-tag, .parameter__name,
+  .response-col_status, .response-col_links, .tab button, .btn, .prop-name, .title, .base-url) {
+  color: var(--ink);
+}
+#swagger-ui :is(.parameter__type, .parameter__in, .parameter__deprecated, .description) {
+  color: var(--muted);
+}
+#swagger-ui :is(input, textarea, select, .model-box, .model-container, .btn-group .btn) {
+  background-color: var(--raised);
+  color: var(--ink);
+  border-color: var(--border);
+  border-radius: 9px;
+}
+#swagger-ui :is(.btn.authorize, .info a, .prop-type, .opblock-tag a) { color: var(--accent); }
+#swagger-ui .btn.authorize { border-color: var(--accent); }
+#swagger-ui :is(.expand-operation, .opblock-control-arrow, .authorization__btn, .models-control, .close-modal) svg {
+  fill: var(--muted);
+}
+#swagger-ui .btn.execute, #swagger-ui .topbar .download-url-wrapper .download-url-button {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--canvas);
+}
+body { margin: 0; }
+#swagger-auth-config {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 4%;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+#swagger-auth-config strong { margin-right: auto; color: var(--accent); }
+#swagger-auth-config input, #swagger-auth-config button {
+  padding: 8px 12px;
+  font-size: 14px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--canvas);
+  color: var(--ink);
+}
+#swagger-auth-config input { width: 120px; min-width: 0; }
+#swagger-auth-config button { cursor: pointer; background: var(--accent); color: var(--canvas); }
+@media (max-width: 720px) {
+  #swagger-auth-config strong { width: 100%; }
+  #swagger-auth-config input { flex: 1; width: 60px; padding: 8px 5px; }
+}

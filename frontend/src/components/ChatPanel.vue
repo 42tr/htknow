@@ -167,6 +167,12 @@ defineExpose({ ask })
       <article v-for="(turn, index) in turns" :key="index" class="chat-turn">
         <div class="chat-question">{{ turn.question }}</div>
         <div class="chat-answer-shell">
+          <div class="answer-brand">
+            <svg width="18" height="18" aria-hidden="true" viewBox="0 0 34 34" fill="currentColor">
+              <path d="M2 3l13 5v23L2 26zM19 8l13-5v11l-13 5zM19 22l13-5v9l-13 5z"/>
+            </svg>
+            HTKnow
+          </div>
           <div class="chat-answer" :aria-busy="busy && index === turns.length - 1" @click="handleAnswerClick($event, turn)" v-html="render(turn)"></div>
           <div v-if="busy && index === turns.length - 1" role="status" class="chat-stage-pill">
             <span class="chat-stage-dot" aria-hidden="true"></span>
@@ -234,11 +240,15 @@ defineExpose({ ask })
 </template>
 
 <style scoped>
+.answer-brand { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--color-primary); margin-bottom: 12px; }
+.chat-answer :deep(a) { color: var(--color-link); text-decoration: underline; }
+.chat-answer :deep(blockquote) { border-left: 3px solid var(--color-primary); padding-left: 12px; color: var(--color-text-secondary); }
+
 .chat-messages { display: flex; flex-direction: column; padding-bottom: 1rem; }
 .chat-turn { padding: 1.25rem 0; border-bottom: 1px solid var(--color-border-light); }
 .chat-turn:last-child { border-bottom: 0; }
 .chat-question { margin: 0 0 1rem auto; padding: .75rem 1.05rem; border-radius: 1rem 1rem .25rem 1rem; background: var(--color-primary-light); color: var(--color-text-heading); max-width: 82%; width: fit-content; white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 500; }
-.chat-answer-shell { background: var(--color-surface); border: 1px solid var(--color-border-light); border-radius: 1rem; padding: 1rem 1.25rem; }
+.chat-answer-shell { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 18px; padding: 20px; }
 .chat-answer { line-height: 1.85; color: var(--color-text); overflow-wrap: anywhere; }
 .chat-answer :deep(p) { margin: .6rem 0; }
 .chat-answer :deep(p:first-child) { margin-top: 0; }

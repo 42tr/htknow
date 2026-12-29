@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
 import { confirmDialog } from '../feedback'
 import BaseModal from './BaseModal.vue'
+import LibraryWave from './LibraryWave.vue'
 import Pagination from './Pagination.vue'
 
 const props = defineProps({
@@ -100,6 +101,10 @@ const progressText = computed(() => {
 })
 
 const isRebuilding = computed(() => rebuildStatus.value?.status === 'running')
+const rebuildLabel = computed(() => {
+  const status = rebuildStatus.value?.status || 'idle'
+  return { idle: '空闲', running: '重建中', completed: '已完成', failed: '失败' }[status] || status
+})
 const statusBadgeClass = computed(() => {
   if (rebuildStatus.value?.status === 'running') return 'bg-amber-50 text-amber-700 border-amber-200'
   if (rebuildStatus.value?.status === 'completed') return 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -570,23 +575,30 @@ onBeforeUnmount(stopStatusPolling)
 </script>
 
 <template>
-  <div class="space-y-5">
-    <!-- Unified compact header + rebuild status banner -->
+  <div class="dictionary-page space-y-5">
+    <header class="dictionary-hero">
+      <LibraryWave />
+      <div class="library-caption">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M4 19V5a2 2 0 0 1 2-2h14v18H6a2 2 0 0 1 0-4h14M9 8h7m-7 4h5"/>
+        </svg>
+        检索设置
+      </div>
+      <h1>词表与同义词</h1>
+      <p>词表改动在发布并重建索引后生效。同义词保存后立即生效。</p>
+    </header>
     <div class="dict-status-banner" :class="{ 'has-pending': pendingChanges > 0 }">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2.5">
-            <h1 class="text-xl font-semibold text-slate-800 m-0">词表与同义词</h1>
+            <strong>索引状态</strong>
             <span :class="['inline-flex px-2.5 py-0.5 rounded-full border text-xs font-medium', statusBadgeClass]">
-              索引状态：{{ rebuildStatus.status || 'idle' }}
+              {{ rebuildLabel }}
             </span>
             <span v-if="pendingChanges" class="pending-changes tabular-nums">
               {{ pendingChanges }} 项待发布
             </span>
           </div>
-          <p class="text-slate-500 text-xs mt-1">
-            词表改动在「发布并重建索引」后生效；同义词保存后查询立即生效。
-          </p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button
@@ -663,7 +675,7 @@ onBeforeUnmount(stopStatusPolling)
     </div>
 
     <!-- Full-width tabs for Lexicon vs Synonym -->
-    <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+    <div class="dictionary-body bg-white rounded-2xl border border-slate-200 overflow-hidden">
       <div class="view-tabs dict-tabs px-6" role="tablist" aria-label="词典模块切换">
         <button
           type="button"
@@ -692,7 +704,7 @@ onBeforeUnmount(stopStatusPolling)
               v-model="lexiconQuery"
               type="text"
               class="min-w-[200px] flex-1 max-w-sm px-3 py-2 border border-slate-200 rounded-lg text-sm"
-              placeholder="搜索词条 (term)"
+              placeholder="搜索词条"
               @keyup.enter="refreshLexicons({ resetPage: true })"
             />
             <select v-model="lexiconEnabledFilter" aria-label="按启用状态筛选词表" class="px-3 py-2 border border-slate-200 rounded-lg text-sm">
@@ -712,7 +724,7 @@ onBeforeUnmount(stopStatusPolling)
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto_auto] gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
-          <input v-model="newLexiconTerm" type="text" class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white" placeholder="新增词条 (term)" />
+          <input v-model="newLexiconTerm" type="text" class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white" placeholder="新增词条" />
           <input v-model="newLexiconFreq" type="number" min="1" class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white" placeholder="词频 (可选)" />
           <input v-model="newLexiconTag" type="text" class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white" placeholder="词性 (可选)" />
           <label class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white flex items-center gap-2 whitespace-nowrap">

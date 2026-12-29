@@ -418,7 +418,7 @@ const render = () => {
   
   // 绘制背景（适配浅色/深色主题）
   const isDark = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark'
-  ctx.fillStyle = isDark ? '#0f172a' : '#f8fafc'
+  ctx.fillStyle = isDark ? '#0b151b' : '#f8fafc'
   ctx.fillRect(0, 0, width, height)
   
   // 保存当前状态
@@ -439,7 +439,10 @@ const render = () => {
     const controlX = (edge.source.x + edge.target.x) / 2 - dy / length * (edge.curve || 0)
     const controlY = (edge.source.y + edge.target.y) / 2 + dx / length * (edge.curve || 0)
     ctx.quadraticCurveTo(controlX, controlY, edge.target.x, edge.target.y)
-    ctx.strokeStyle = relationColors[edge.type] || relationColors.default
+    const edgeColor = relationColors[edge.type] || relationColors.default
+    const related = selectedNode.value || hoveredNode.value
+    const emphasized = related && (related.id === edge.source.id || related.id === edge.target.id)
+    ctx.strokeStyle = isDark && !emphasized ? adjustColorOpacity(edgeColor, related ? .25 : .58) : edgeColor
     ctx.stroke()
     const angle = Math.atan2(edge.target.y - controlY, edge.target.x - controlX)
     const tipX = edge.target.x - Math.cos(angle) * (edge.target.radius + 3)
@@ -483,15 +486,16 @@ const render = () => {
       ctx.textBaseline = 'middle'
       const textWidth = ctx.measureText(label).width
       
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.95)'
+      ctx.fillStyle = isDark ? '#13242cef' : '#ffffffef'
       ctx.fillRect(midX - textWidth / 2 - 3, midY - 7, textWidth + 6, 14)
       
       // 绘制标签文字
-      ctx.fillStyle = '#334155'
+      ctx.fillStyle = isDark ? '#b7d9dc' : '#334155'
       ctx.fillText(label, midX, midY)
     }
   }
   
+  const selectionColor = isDark ? '#65ead0' : '#1e40af'
   // 绘制节点
   for (const node of nodes.value) {
     const isSelected = selectedNode.value?.id === node.id
@@ -503,11 +507,11 @@ const render = () => {
     if (isMatched && !isSelected && !isHovered) {
       ctx.beginPath()
       ctx.arc(node.x, node.y, radius + 6, 0, Math.PI * 2)
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.3)'  // 金色光晕
+      ctx.fillStyle = isDark ? '#65ead029' : 'rgba(251, 191, 36, 0.3)'
       ctx.fill()
       ctx.beginPath()
       ctx.arc(node.x, node.y, radius + 3, 0, Math.PI * 2)
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.4)'
+      ctx.fillStyle = isDark ? '#65ead04a' : 'rgba(251, 191, 36, 0.4)'
       ctx.fill()
     }
 
@@ -515,7 +519,7 @@ const render = () => {
     if (isSelected || isHovered) {
       ctx.beginPath()
       ctx.arc(node.x, node.y, radius + 4, 0, Math.PI * 2)
-      ctx.fillStyle = 'rgba(59, 130, 246, 0.3)'
+      ctx.fillStyle = isDark ? '#65ead04d' : '#3b82f64d'
       ctx.fill()
     }
 
@@ -529,12 +533,12 @@ const render = () => {
 
     // 节点边框
     if (isMatched) {
-      // 匹配节点用金色边框
-      ctx.strokeStyle = isSelected ? '#1e40af' : '#f59e0b'
+      // 匹配节点使用主题高亮边框
+      ctx.strokeStyle = isSelected || isDark ? selectionColor : '#f59e0b'
       ctx.lineWidth = (isSelected ? 3 : 2.5) / scale.value
     } else {
-      // 关联节点用白色虚线边框
-      ctx.strokeStyle = isSelected ? '#1e40af' : '#ffffff'
+      // 关联节点使用浅色边框
+      ctx.strokeStyle = isSelected ? selectionColor : (isDark ? '#a2c4c9' : '#ffffff')
       ctx.lineWidth = (isSelected ? 3 : 1.5) / scale.value
     }
     ctx.stroke()
@@ -543,7 +547,6 @@ const render = () => {
     const shouldShowLabel = isHovered || isSelected || isMatched || scale.value > 0.5
 
     if (shouldShowLabel) {
-      ctx.fillStyle = '#1e293b'
       ctx.font = `${isSelected || isMatched ? 'bold 12px' : '10px'} sans-serif`
       ctx.textAlign = 'center'
       ctx.textBaseline = 'top'
@@ -551,11 +554,15 @@ const render = () => {
       // 文字背景
       const text = node.name
       const textWidth = ctx.measureText(text).width
-      ctx.fillStyle = isMatched ? 'rgba(254, 243, 199, 0.95)' : 'rgba(255, 255, 255, 0.85)'
+      ctx.fillStyle = isDark
+        ? (isMatched ? '#173733f2' : '#0b151bdf')
+        : (isMatched ? '#fef3c7f2' : '#ffffffd9')
       ctx.fillRect(node.x - textWidth / 2 - 4, node.y + radius + 4, textWidth + 8, 16)
 
       // 文字
-      ctx.fillStyle = isMatched ? '#92400e' : '#64748b'
+      ctx.fillStyle = isDark
+        ? (isMatched ? '#89f4de' : '#e0f4f4')
+        : (isMatched ? '#92400e' : '#64748b')
       ctx.fillText(text, node.x, node.y + radius + 6)
     }
   }
@@ -943,7 +950,7 @@ const getEntityTypeInfo = (type) => {
     </p>
 
     <!-- 画布容器 -->
-    <div ref="container" class="relative" :class="fullscreen ? 'h-[calc(100vh-220px)] min-h-[520px]' : 'h-[600px]'">
+    <div ref="container" class="relative graph-canvas" :class="{ expanded: fullscreen }">
       <canvas
         ref="canvas"
         class="w-full h-full"
@@ -1034,11 +1041,11 @@ const getEntityTypeInfo = (type) => {
           <div class="text-xs font-medium text-slate-600 mb-1.5">节点状态</div>
           <div class="space-y-1.5 text-xs">
             <div class="flex items-center gap-2">
-              <div class="w-3.5 h-3.5 rounded-full bg-blue-500 border-2 border-amber-400"></div>
+              <div class="graph-match-key w-3.5 h-3.5 rounded-full bg-blue-500 border-2 border-amber-400"></div>
               <span class="text-slate-600">搜索匹配</span>
             </div>
             <div class="flex items-center gap-2">
-              <div class="w-3 h-3 rounded-full bg-blue-300 border border-white opacity-70"></div>
+              <div class="graph-related-key w-3 h-3 rounded-full bg-blue-300 border border-white opacity-70"></div>
               <span class="text-slate-600">关联实体</span>
             </div>
           </div>

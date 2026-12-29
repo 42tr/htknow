@@ -4,6 +4,7 @@ import { api } from '../api'
 import { vDialog, vMenu } from '../dialog'
 import { confirmDialog, toast } from '../feedback'
 import { ensureSliceTypes, setCurrentKb } from '../store'
+import LibraryWave from './LibraryWave.vue'
 import KnowledgeDirectory from './KnowledgeDirectory.vue'
 import FileCard from './FileCard.vue'
 import FileDetail from './FileDetail.vue'
@@ -28,6 +29,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['upload', 'kb-change'])
+const directoryOpen = ref(false)
 const directoryVersion = ref(0)
 const showStats = ref(false)
 const currentKb = ref(null)
@@ -380,6 +382,7 @@ const loadMoreContent = async () => {
 
 // --- Navigation ---
 const navigateToKb = (kbId, options) => {
+  directoryOpen.value = false
   filtering.value = false
   currentPage.value = 1
   kbCurrentPage.value = 1
@@ -398,12 +401,14 @@ watch(
   },
 )
 
+const scrollBehavior = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+
 const openUnassigned = async () => {
   await navigateToKb(null)
   await nextTick()
   document
     .querySelector('.file-section')
-    ?.scrollIntoView({ behavior: 'smooth' })
+    ?.scrollIntoView({ behavior: scrollBehavior() })
 }
 
 const applyFileFilters = () => {
@@ -436,7 +441,7 @@ const handleLocateFile = async (file) => {
   }
 
   locatedFileId.value = file.id
-  target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  target.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
   window.setTimeout(() => {
     if (locatedFileId.value === file.id) locatedFileId.value = null
   }, 3000)
@@ -445,6 +450,11 @@ const handleLocateFile = async (file) => {
 // --- Event Handlers ---
 const closeKbMenu = (event) => {
   event?.currentTarget?.closest('details')?.removeAttribute('open')
+}
+
+const dismissKbMenu = (event) => {
+  closeKbMenu(event)
+  event.currentTarget.querySelector('summary')?.focus()
 }
 
 const handleKbCreated = () => {
@@ -780,7 +790,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="library-layout">
-    <aside class="directory-panel">
+    <button type="button" class="directory-toggle" aria-controls="library-directory"
+      :aria-expanded="directoryOpen" @click="directoryOpen = !directoryOpen">
+      <ResourceIcon type="library" class="directory-root-icon" />
+      资料目录
+      <span>{{ directoryOpen ? '收起 −' : '展开 ＋' }}</span>
+    </button>
+    <aside id="library-directory" class="directory-panel" :class="{ expanded: directoryOpen }">
       <div class="directory-heading">资料目录</div>
       <div class="directory-root-row" :class="{ active: currentKb?.id == null }">
         <button type="button" class="directory-root" @click="navigateToKb(null)">
@@ -818,6 +834,7 @@ onBeforeUnmount(() => {
         @wiki="openKbWiki"
       />
       <button type="button" class="directory-root" @click="openUnassigned">
+        <ResourceIcon type="file" class="directory-root-icon" />
         待归类文件
       </button>
       <CreateKnowledgeBase
@@ -830,6 +847,7 @@ onBeforeUnmount(() => {
 
     <div class="knowledge-workspace space-y-5">
       <div class="workspace-toolbar">
+        <LibraryWave />
         <div class="workspace-toolbar-summary">
           <nav
             v-if="currentKb?.id != null"
@@ -846,12 +864,15 @@ onBeforeUnmount(() => {
             <span class="kb-crumb-sep" aria-hidden="true">/</span>
             <span class="kb-crumb-current" aria-current="page">{{ currentKb.name }}</span>
           </nav>
-          <h1 class="text-xl font-semibold text-slate-800 m-0">
-            {{ currentKb?.name || '全部知识库' }}
+          <div v-else class="library-caption">
+            <ResourceIcon type="library" class="directory-root-icon" /> 知识空间
+          </div>
+          <h1>
+            {{ currentKb?.id ? currentKb.name : '全部知识库' }}
           </h1>
           <p class="tabular-nums">
-            {{ totalKbs }} 个子知识库 · {{ totalFiles }} 个文件
-            <template v-if="currentKb?.description"> · {{ currentKb.description }}</template>
+            {{ totalKbs }} 个{{ currentKb?.id ? '子知识库' : '知识库' }} · {{ totalFiles }} 个{{ currentKb?.id ? '文件' : '待归类文件' }}
+            <span v-if="currentKb?.description" class="library-description">{{ currentKb.description }}</span>
           </p>
         </div>
         <div class="workspace-toolbar-actions flex-wrap">
@@ -864,17 +885,18 @@ onBeforeUnmount(() => {
             知识库 Wiki
           </button>
           <button type="button" class="secondary-button" @click="openWorkspaceGraph">
+            <svg width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="5" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/>
+              <path d="m8 11 7-5m-7 7 7 5M18 8v8"/>
+            </svg>
             知识图谱
           </button>
           <button
             type="button"
-            class="secondary-button"
+            class="primary-button"
             @click="openCreateKnowledgeBase(currentKb?.id ? currentKb : null)"
           >
             ＋ 新建知识库
-          </button>
-          <button type="button" class="primary-button" @click="emit('upload')">
-            ＋ 上传文件
           </button>
         </div>
       </div>
@@ -887,11 +909,12 @@ onBeforeUnmount(() => {
           :aria-expanded="showStats"
           @click="showStats = !showStats"
         >
-          <span>文件状态</span>
-          <span>已完成 {{ stats.completed }}</span>
-          <span>处理中 {{ stats.processing }}</span>
-          <span v-if="stats.pending">待处理 {{ stats.pending }}</span>
-          <span :class="{ 'text-red-600 font-medium': stats.failed }">失败 {{ stats.failed }}</span>
+          <strong>文件状态</strong>
+          <span><i class="status-seg-completed"></i>已完成 <b>{{ stats.completed }}</b></span>
+          <span><i class="status-seg-processing"></i>处理中 <b>{{ stats.processing }}</b></span>
+          <span v-if="stats.pending"><i class="status-seg-pending"></i>待处理 <b>{{ stats.pending }}</b></span>
+          <span :class="{ 'has-failures': stats.failed }"><i class="status-seg-failed"></i>失败 <b>{{ stats.failed }}</b></span>
+          <span v-if="stats.skipped"><i class="status-seg-skipped"></i>已跳过 <b>{{ stats.skipped }}</b></span>
           <span>{{ showStats ? '收起 −' : '详情 ＋' }}</span>
         </button>
         <div v-if="statusSegments.length" class="status-progress-bar" aria-hidden="true">
@@ -937,9 +960,9 @@ onBeforeUnmount(() => {
       <!-- Error -->
       <div
         v-else-if="error"
-        class="rounded-xl border border-red-200 bg-red-50 py-16 text-center text-red-600"
+        class="library-error rounded-xl border py-16 text-center"
       >
-        <p class="mb-3">错误: {{ error }}</p>
+        <p class="mb-3">{{ error }}</p>
         <button type="button" class="secondary-button" @click="loadKbContent(getCurrentKbId(), { emitRoute: false })">
           重试
         </button>
@@ -974,17 +997,12 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Grid for KBs and Files -->
-      <div v-else class="resource-stream overflow-hidden border-y border-slate-200 bg-white">
+      <div v-else class="resource-stream">
         <!-- Child KBs -->
-        <section v-if="childrenKbs.length > 0" class="border-b border-slate-200">
-          <div class="section-heading px-4 py-3 lg:px-5">
-            <div>
-              <h2 class="text-base font-semibold text-slate-800">子知识库</h2>
-              <p class="mt-0.5 text-xs text-slate-500 tabular-nums">
-                共 {{ totalKbs }} 个，点击卡片进入
-              </p>
-            </div>
-          </div>
+        <section v-if="childrenKbs.length > 0">
+          <h2 class="library-section-title">
+            {{ currentKb?.id ? '子知识库' : '知识库列表' }} <span>{{ totalKbs }}</span>
+          </h2>
           <div class="kb-list">
             <div
               v-for="kb in childrenKbs"
@@ -992,143 +1010,133 @@ onBeforeUnmount(() => {
               role="button"
               tabindex="0"
               :aria-label="`进入知识库 ${kb.name}`"
-              class="kb-row kb-card group flex flex-col justify-between gap-3 px-4 py-4 transition-all border border-transparent hover:border-slate-200 cursor-pointer lg:px-5"
+              class="kb-card"
               @click="navigateToKb(kb.id)"
               @keydown.enter="navigateToKb(kb.id)"
               @keydown.space.prevent="navigateToKb(kb.id)"
             >
-              <div class="min-w-0">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <ResourceIcon type="folder" class="kb-resource-icon" />
-                    <h3 class="max-w-full truncate text-sm font-semibold text-slate-800">
-                      {{ kb.name }}
-                    </h3>
-                    <span
-                      v-if="kb.kb_type === 'storage'"
-                      class="px-1.5 py-0.5 text-[11px] rounded-full border border-amber-200 bg-amber-50 text-amber-600"
+              <div class="kb-card-top">
+                <ResourceIcon type="folder" class="kb-resource-icon" />
+                <span v-if="kb.kb_type === 'storage'" class="kb-storage">存储型</span>
+                <!-- Compact actions: Wiki, Graph, Overflow menu -->
+                <div class="flex items-center gap-0.5 shrink-0" @click.stop @keydown.enter.stop @keydown.space.stop>
+                  <button
+                    v-if="kb.kb_type !== 'storage'"
+                    type="button"
+                    class="p-1.5 text-slate-400 hover:text-purple-500 hover:bg-purple-50 rounded-md transition-all"
+                    title="知识图谱"
+                    aria-label="打开知识图谱"
+                    @click="openKbGraph(kb)"
+                  >
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <circle cx="12" cy="12" r="3" />
+                      <circle cx="4" cy="8" r="2" />
+                      <circle cx="20" cy="8" r="2" />
+                      <circle cx="4" cy="16" r="2" />
+                      <circle cx="20" cy="16" r="2" />
+                      <line x1="6" y1="8" x2="9" y2="10" />
+                      <line x1="18" y1="8" x2="15" y2="10" />
+                      <line x1="6" y1="16" x2="9" y2="14" />
+                      <line x1="18" y1="16" x2="15" y2="14" />
+                    </svg>
+                  </button>
+                  <button
+                    v-if="kb.kb_type !== 'storage'"
+                    type="button"
+                    class="p-1.5 text-slate-400 hover:text-blue-500 hover:bg-blue-50 rounded-md transition-all"
+                    title="知识库 Wiki"
+                    aria-label="打开知识库 Wiki"
+                    @click="openKbWiki(kb)"
+                  >
+                    <svg
+                      class="w-4 h-4"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      viewBox="0 0 24 24"
                     >
-                      存储型
-                    </span>
-                  </div>
-
-                  <!-- Compact actions: Wiki, Graph, Overflow menu -->
-                  <div class="flex items-center gap-0.5 shrink-0" @click.stop @keydown.stop>
-                    <button
-                      v-if="kb.kb_type !== 'storage'"
-                      type="button"
-                      class="p-1.5 text-slate-400 hover:text-purple-500 hover:bg-purple-50 rounded-md transition-all"
-                      title="知识图谱"
-                      aria-label="打开知识图谱"
-                      @click="openKbGraph(kb)"
-                    >
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <circle cx="12" cy="12" r="3" />
-                        <circle cx="4" cy="8" r="2" />
-                        <circle cx="20" cy="8" r="2" />
-                        <circle cx="4" cy="16" r="2" />
-                        <circle cx="20" cy="16" r="2" />
-                        <line x1="6" y1="8" x2="9" y2="10" />
-                        <line x1="18" y1="8" x2="15" y2="10" />
-                        <line x1="6" y1="16" x2="9" y2="14" />
-                        <line x1="18" y1="16" x2="15" y2="14" />
-                      </svg>
-                    </button>
-                    <button
-                      v-if="kb.kb_type !== 'storage'"
-                      type="button"
-                      class="p-1.5 text-slate-400 hover:text-blue-500 hover:bg-blue-50 rounded-md transition-all"
-                      title="知识库 Wiki"
-                      aria-label="打开知识库 Wiki"
-                      @click="openKbWiki(kb)"
-                    >
-                      <svg
-                        class="w-4 h-4"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.8"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        viewBox="0 0 24 24"
+                      <path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v14H7.5A2.5 2.5 0 0 0 5 19.5z" />
+                      <path d="M5 19.5A2.5 2.5 0 0 1 7.5 17H19v4H7.5A2.5 2.5 0 0 1 5 19.5z" />
+                      <path d="M9 7.5h6M9 11h4" />
+                    </svg>
+                  </button>
+                  <details
+                    v-if="
+                      kb.current_user_permission === 'admin' ||
+                      kb.current_user_permission === 'editor'
+                    "
+                    v-menu
+                    class="kb-card-menu"
+                    @keydown.esc.stop="dismissKbMenu"
+                  >
+                    <summary :aria-label="`${kb.name} 更多管理操作`" title="更多操作">•••</summary>
+                    <div class="kb-card-menu-items" role="menu">
+                      <button
+                        v-if="kb.current_user_permission === 'admin'"
+                        type="button"
+                        role="menuitem"
+                        @click="(e) => handleTogglePublic(e, kb)"
                       >
-                        <path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v14H7.5A2.5 2.5 0 0 0 5 19.5z" />
-                        <path d="M5 19.5A2.5 2.5 0 0 1 7.5 17H19v4H7.5A2.5 2.5 0 0 1 5 19.5z" />
-                        <path d="M9 7.5h6M9 11h4" />
-                      </svg>
-                    </button>
-                    <details
-                      v-if="
-                        kb.current_user_permission === 'admin' ||
-                        kb.current_user_permission === 'editor'
-                      "
-                      v-menu
-                      class="kb-card-menu"
-                    >
-                      <summary :aria-label="`${kb.name} 更多管理操作`" title="更多操作">•••</summary>
-                      <div class="kb-card-menu-items" role="menu">
-                        <button
-                          v-if="kb.current_user_permission === 'admin'"
-                          type="button"
-                          role="menuitem"
-                          @click="(e) => handleTogglePublic(e, kb)"
-                        >
-                          <span>{{ kb.is_public ? '设为私有' : '设为公开' }}</span>
-                        </button>
-                        <button
-                          v-if="kb.current_user_permission === 'admin'"
-                          type="button"
-                          role="menuitem"
-                          @click="
-                            (e) => {
-                              closeKbMenu(e)
-                              openPermissionModal(kb)
-                            }
-                          "
-                        >
-                          <span>权限管理</span>
-                        </button>
-                        <div v-if="kb.kb_type !== 'storage'" class="kb-priority-row">
-                          <span>解析优先级</span>
-                          <input
-                            v-model.number="priorityDrafts[kb.id]"
-                            type="number"
-                            min="0"
-                            max="100"
-                            step="1"
-                            aria-label="解析优先级"
-                            :disabled="prioritySaving[kb.id]"
-                            @change="(e) => handleSaveParsePriority(e, kb)"
-                          />
-                        </div>
-                        <button
-                          v-if="kb.kb_type !== 'storage'"
-                          type="button"
-                          role="menuitem"
-                          :disabled="childKbReparseLoading[kb.id]"
-                          @click="(e) => handleReparseChildKb(e, kb)"
-                        >
-                          <span>{{ childKbReparseLoading[kb.id] ? '重新解析中...' : '重新解析' }}</span>
-                        </button>
-                        <button
-                          v-if="kb.current_user_permission === 'admin'"
-                          type="button"
-                          role="menuitem"
-                          class="danger-item"
-                          @click="(e) => handleDeleteKb(e, kb)"
-                        >
-                          <span>删除知识库</span>
-                        </button>
+                        <span>{{ kb.is_public ? '设为私有' : '设为公开' }}</span>
+                      </button>
+                      <button
+                        v-if="kb.current_user_permission === 'admin'"
+                        type="button"
+                        role="menuitem"
+                        @click="
+                          (e) => {
+                            closeKbMenu(e)
+                            openPermissionModal(kb)
+                          }
+                        "
+                      >
+                        <span>权限管理</span>
+                      </button>
+                      <div v-if="kb.kb_type !== 'storage'" class="kb-priority-row">
+                        <span>解析优先级</span>
+                        <input
+                          v-model.number="priorityDrafts[kb.id]"
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="1"
+                          aria-label="解析优先级"
+                          :disabled="prioritySaving[kb.id]"
+                          @change="(e) => handleSaveParsePriority(e, kb)"
+                        />
                       </div>
-                    </details>
-                  </div>
+                      <button
+                        v-if="kb.kb_type !== 'storage'"
+                        type="button"
+                        role="menuitem"
+                        :disabled="childKbReparseLoading[kb.id]"
+                        @click="(e) => handleReparseChildKb(e, kb)"
+                      >
+                        <span>{{ childKbReparseLoading[kb.id] ? '重新解析中...' : '重新解析' }}</span>
+                      </button>
+                      <button
+                        v-if="kb.current_user_permission === 'admin'"
+                        type="button"
+                        role="menuitem"
+                        class="danger-item"
+                        @click="(e) => handleDeleteKb(e, kb)"
+                      >
+                        <span>删除知识库</span>
+                      </button>
+                    </div>
+                  </details>
                 </div>
-
-                <p class="mt-1.5 line-clamp-1 text-xs text-slate-500">
+              </div>
+              <div>
+                <h3 class="truncate" :title="kb.name">{{ kb.name }}</h3>
+                <p class="kb-description truncate" :title="kb.description">
                   {{ kb.description || '暂无描述' }}
                 </p>
               </div>
 
-              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 tabular-nums">
+              <div class="kb-meta tabular-nums">
                 <div class="flex items-center gap-3">
                   <span>{{ kb.children_kb_count || 0 }} 个子库</span>
                   <span>{{ kb.file_count || 0 }} 个文件</span>
@@ -1173,14 +1181,11 @@ onBeforeUnmount(() => {
         <!-- Files -->
         <section class="file-section" v-if="files.length > 0 || currentKb?.id !== null">
           <div
-            class="section-heading flex-col gap-3 border-b border-slate-200 bg-slate-50/50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between lg:px-5"
+            class="file-heading"
           >
-            <div>
-              <h2 class="text-base font-semibold text-slate-800">
-                {{ currentKb?.id == null ? '待归类文件' : '文件列表' }}
-              </h2>
-              <p class="mt-0.5 text-xs text-slate-500 tabular-nums">共 {{ totalFiles }} 个文件</p>
-            </div>
+            <h2 class="library-section-title">
+              {{ currentKb?.id == null ? '待归类文件' : '文件列表' }} <span>{{ totalFiles }}</span>
+            </h2>
             <div
               v-if="currentKb?.id !== null"
               class="flex w-full flex-wrap items-center gap-2 sm:w-auto"
@@ -1276,7 +1281,7 @@ onBeforeUnmount(() => {
 
         <div
           ref="listSentinel"
-          class="flex min-h-14 items-center justify-center border-t border-slate-100 text-xs text-slate-400"
+          class="flex min-h-14 items-center justify-center text-xs text-slate-400"
         >
           <span v-if="loadingMore">正在加载更多内容...</span>
           <button

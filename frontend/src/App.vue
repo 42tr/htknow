@@ -4,6 +4,7 @@ import { currentIdentity } from './api'
 import { theme, toggleTheme } from './theme'
 import BaseModal from './components/BaseModal.vue'
 import FeedbackHost from './components/FeedbackHost.vue'
+import HomeGraph from './components/HomeGraph.vue'
 import SearchBar from './components/SearchBar.vue'
 import SearchResults from './components/SearchResults.vue'
 import ChatPanel from './components/ChatPanel.vue'
@@ -33,18 +34,6 @@ function buildHash(tab, kbId) {
 const initialRoute = parseHash()
 const activeTab = ref(initialRoute.tab)
 const routeKbId = ref(initialRoute.kbId)
-
-const SIDEBAR_KEY = 'htknow.sidebarCollapsed'
-const sidebarCollapsed = ref(false)
-try {
-  sidebarCollapsed.value = localStorage.getItem(SIDEBAR_KEY) === '1'
-} catch {}
-const toggleSidebar = () => {
-  sidebarCollapsed.value = !sidebarCollapsed.value
-  try {
-    localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed.value ? '1' : '0')
-  } catch {}
-}
 
 const roleLabel = computed(() => {
   if (currentIdentity.role === 'admin') return '管理员'
@@ -109,6 +98,9 @@ const closeUpload = () => {
 const kbList = ref(null)
 const uploadVersion = ref(0)
 const hasSearched = ref(false)
+const exploring = ref(true)
+const showHome = computed(() => !hasSearched.value || exploring.value)
+const graphVersion = ref(0)
 const searchFailed = ref(false)
 const lastSearchQuery = ref('')
 const openUpload = () => {
@@ -117,6 +109,7 @@ const openUpload = () => {
 }
 const uploaded = () => {
   kbList.value?.refresh()
+  graphVersion.value++
 }
 const viewMode = ref('chat')
 const chatPanel = ref(null)
@@ -124,6 +117,7 @@ const searchBar = ref(null)
 const chatBusy = ref(false)
 const handleChat = (request) => {
   viewMode.value = 'chat'
+  exploring.value = false
   hasSearched.value = true
   chatPanel.value?.ask(request)
 }
@@ -135,6 +129,7 @@ const handleSearchResults = (results) => {
 
 const handleSearchStart = (queryText = '') => {
   viewMode.value = 'search'
+  exploring.value = false
   hasSearched.value = true
   searchFailed.value = false
   isSearching.value = true
@@ -157,84 +152,60 @@ const triggerStarter = (prompt) => {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
-    <aside class="app-sidebar">
-      <div class="sidebar-brand-row">
-        <a href="#search" class="brand" @click.prevent="activeTab = 'search'">
-          <span class="brand-mark">H</span>
-          <span class="brand-label">HTKnow</span>
-        </a>
+  <div class="app-shell">
+    <header class="topbar">
+      <a href="#search" class="brand" @click.prevent="activeTab = 'search'; exploring = true">
+        <svg aria-hidden="true" viewBox="0 0 34 34" fill="currentColor">
+          <path d="M2 3l13 5v23L2 26zM19 8l13-5v11l-13 5zM19 22l13-5v9l-13 5z"/>
+        </svg>
+        HTKnow
+      </a>
+      <nav aria-label="主导航">
         <button
           type="button"
-          class="sidebar-collapse-btn"
-          :title="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
-          :aria-label="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
-          :aria-expanded="!sidebarCollapsed"
-          @click="toggleSidebar"
+          :class="{ active: activeTab === 'search' }"
+          :aria-current="activeTab === 'search' ? 'page' : undefined"
+          title="对话与搜索"
+          @click="activeTab = 'search'"
         >
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="4" width="18" height="16" rx="2" />
-            <path d="M9 4v16" />
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
           </svg>
+          <span class="nav-text">对话与搜索</span>
         </button>
-      </div>
-
-      <div class="sidebar-section">
-        <p class="nav-caption">工作空间</p>
-        <nav aria-label="主导航" class="side-nav">
-          <button
-            type="button"
-            :class="{ active: activeTab === 'search' }"
-            :aria-current="activeTab === 'search' ? 'page' : undefined"
-            title="对话与搜索"
-            @click="activeTab = 'search'"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="11" cy="11" r="7" />
-              <path d="m20 20-3.5-3.5" />
-            </svg>
-            <span class="nav-text">对话与搜索</span>
-          </button>
-          <button
-            type="button"
-            :class="{ active: activeTab === 'knowledge' }"
-            :aria-current="activeTab === 'knowledge' ? 'page' : undefined"
-            title="知识库"
-            @click="activeTab = 'knowledge'"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11a3 3 0 0 1 3 3v14a3 3 0 0 0-3-3H6.5A2.5 2.5 0 0 0 4 19.5v-14Z" />
-              <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H14v17a3 3 0 0 1 3-3h.5a2.5 2.5 0 0 1 2.5 2.5v-14Z" />
-            </svg>
-            <span class="nav-text">知识库</span>
-          </button>
-        </nav>
-      </div>
-
-      <div class="sidebar-section">
-        <p class="nav-caption">管理</p>
-        <nav aria-label="管理导航" class="side-nav">
-          <button
-            type="button"
-            :class="{ active: activeTab === 'dictionary' }"
-            :aria-current="activeTab === 'dictionary' ? 'page' : undefined"
-            title="词表与同义词"
-            @click="activeTab = 'dictionary'"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z" />
-              <path d="M9 7h7M9 11h5" />
-            </svg>
-            <span class="nav-text">词表与同义词</span>
-          </button>
-        </nav>
-      </div>
-
-      <div class="sidebar-bottom">
         <button
           type="button"
-          class="sidebar-upload-btn"
+          :class="{ active: activeTab === 'knowledge' }"
+          :aria-current="activeTab === 'knowledge' ? 'page' : undefined"
+          title="知识库"
+          @click="activeTab = 'knowledge'"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11a3 3 0 0 1 3 3v14a3 3 0 0 0-3-3H6.5A2.5 2.5 0 0 0 4 19.5v-14Z" />
+            <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H14v17a3 3 0 0 1 3-3h.5a2.5 2.5 0 0 1 2.5 2.5v-14Z" />
+          </svg>
+          <span class="nav-text">知识库</span>
+        </button>
+        <button
+          type="button"
+          :class="{ active: activeTab === 'dictionary' }"
+          :aria-current="activeTab === 'dictionary' ? 'page' : undefined"
+          title="词表与同义词"
+          @click="activeTab = 'dictionary'"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z" />
+            <path d="M9 7h7M9 11h5" />
+          </svg>
+          <span class="nav-text">词表与同义词</span>
+        </button>
+      </nav>
+      <div class="top-actions">
+        <button
+          type="button"
+          class="upload-btn"
           title="快捷上传文件"
           @click="openUpload"
         >
@@ -245,48 +216,46 @@ const triggerStarter = (prompt) => {
           <span class="nav-text">上传资料</span>
         </button>
 
-        <div class="sidebar-footer-row">
-          <div class="sidebar-user" :title="`${currentIdentity.userName} (${roleLabel})`">
-            <span class="sidebar-avatar">{{ userInitial }}</span>
-            <div class="sidebar-user-meta">
-              <strong>{{ currentIdentity.userName }}</strong>
-              <small>{{ roleLabel }}</small>
-            </div>
-          </div>
-          <button
-            type="button"
-            class="theme-toggle-btn"
-            :title="theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
-            :aria-label="theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
-            @click="toggleTheme"
-          >
-            <svg v-if="theme === 'dark'" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
-            </svg>
-            <svg v-else aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
-            </svg>
-          </button>
-        </div>
-      </div>
-    </aside>
-
-    <div class="app-body">
-      <main class="app-main">
-        <section
-          v-if="visited.search"
-          v-show="activeTab === 'search'"
-          class="search-page"
-          :class="{ 'has-searched': hasSearched }"
+        <button
+          type="button"
+          class="theme-toggle-btn"
+          :title="theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
+          :aria-label="theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
+          @click="toggleTheme"
         >
-          <div class="search-intro">
-            <span class="eyebrow">YOUR KNOWLEDGE, CONNECTED</span>
-            <h1>向资料提问，让答案有出处</h1>
-            <p>结合知识库回答问题，点击引用查看原文；也可以仅搜索资料。</p>
+          <svg v-if="theme === 'dark'" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
+          </svg>
+          <svg v-else aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+          </svg>
+        </button>
+        <span class="user-avatar" :title="`${currentIdentity.userName} (${roleLabel})`">{{ userInitial }}</span>
+      </div>
+    </header>
+
+    <main class="app-main" :class="{ 'home-main': activeTab === 'search' && showHome }">
+      <section
+        v-if="visited.search"
+        v-show="activeTab === 'search'"
+        class="search-page"
+        :class="{ 'has-searched': !showHome, 'home-page': showHome }"
+      >
+        <div class="search-column">
+          <div v-if="showHome" class="search-intro">
+            <span class="eyebrow">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <circle cx="12" cy="12" r="3"/><circle cx="6" cy="5" r="2"/><circle cx="19" cy="15" r="2"/>
+                <path d="M8 3a10 10 0 1 1-5 5M6 10a6 6 0 0 0 10 7M12 6a6 6 0 0 1 6 6"/>
+              </svg>
+              知识图谱
+            </span>
+            <h1>从一个问题，<br>发现更多关联。</h1>
           </div>
 
-          <div v-if="hasSearched" class="mode-switch-bar">
+          <div v-else class="mode-switch-bar">
+            <button type="button" class="plain-button" @click="exploring = true">← 返回首页</button>
             <button
               type="button"
               class="plain-button"
@@ -312,7 +281,7 @@ const triggerStarter = (prompt) => {
           <div class="chat-workspace">
             <div
               :class="{
-                'order-2 chat-composer-dock': hasSearched && viewMode === 'chat',
+                'order-2 chat-composer-dock': !showHome && viewMode === 'chat',
               }"
             >
               <SearchBar
@@ -326,9 +295,9 @@ const triggerStarter = (prompt) => {
               />
             </div>
 
-            <div :class="{ 'order-1': hasSearched && viewMode === 'chat' }">
-              <div v-if="!hasSearched" class="starter-suggestions mx-auto max-w-3xl">
-                <p class="starter-caption">试试这样提问</p>
+            <div :class="{ 'order-1': !showHome && viewMode === 'chat' }">
+              <div v-if="showHome" class="starter-suggestions">
+                <p class="starter-caption">从这些问题开始</p>
                 <div class="starter-grid">
                   <button
                     v-for="prompt in starterPrompts"
@@ -337,23 +306,18 @@ const triggerStarter = (prompt) => {
                     class="starter-card"
                     @click="triggerStarter(prompt)"
                   >
+                    <span class="starter-arrow" aria-hidden="true">↗</span>
                     <span>{{ prompt }}</span>
-                    <span class="starter-arrow" aria-hidden="true">→</span>
                   </button>
                 </div>
-                <div class="starter-links">
-                  <button type="button" class="plain-button text-xs" @click="activeTab = 'knowledge'">
-                    浏览全部知识库 →
-                  </button>
-                  <button type="button" class="plain-button text-xs" @click="openUpload">
-                    ＋ 上传新资料
-                  </button>
-                </div>
+                <button v-if="hasSearched" type="button" class="plain-button mt-4" @click="exploring = false">
+                  返回{{ viewMode === 'chat' ? '对话' : '搜索结果' }} →
+                </button>
               </div>
 
-              <ChatPanel ref="chatPanel" v-show="hasSearched && viewMode === 'chat'" @busy="chatBusy = $event" />
+              <ChatPanel ref="chatPanel" v-show="!showHome && viewMode === 'chat'" @busy="chatBusy = $event" />
               <SearchResults
-                v-show="hasSearched && viewMode === 'search'"
+                v-show="!showHome && viewMode === 'search'"
                 :results="searchResults"
                 :query="lastSearchQuery"
                 :loading="isSearching"
@@ -362,22 +326,28 @@ const triggerStarter = (prompt) => {
               />
             </div>
           </div>
-        </section>
+        </div>
+        <HomeGraph
+          v-if="showHome && activeTab === 'search' && searchBar"
+          :key="graphVersion"
+          :kb-id="searchBar?.scopeId"
+          @select="searchBar?.fillPrompt(`有哪些与「${$event}」相关的资料？`)"
+        />
+      </section>
 
-        <section v-if="visited.knowledge" v-show="activeTab === 'knowledge'">
-          <KnowledgeBaseList
-            ref="kbList"
-            :initial-kb-id="routeKbId"
-            @kb-change="handleKbRouteChange"
-            @upload="openUpload"
-          />
-        </section>
+      <section v-if="visited.knowledge" v-show="activeTab === 'knowledge'">
+        <KnowledgeBaseList
+          ref="kbList"
+          :initial-kb-id="routeKbId"
+          @kb-change="handleKbRouteChange"
+          @upload="openUpload"
+        />
+      </section>
 
-        <section v-if="visited.dictionary" v-show="activeTab === 'dictionary'">
-          <SearchDictionaryManager :active="activeTab === 'dictionary'" />
-        </section>
-      </main>
-    </div>
+      <section v-if="visited.dictionary" v-show="activeTab === 'dictionary'">
+        <SearchDictionaryManager :active="activeTab === 'dictionary'" />
+      </section>
+    </main>
 
     <BaseModal
       :show="uploadOpen"

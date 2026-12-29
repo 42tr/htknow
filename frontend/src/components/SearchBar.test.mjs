@@ -24,6 +24,7 @@ function subject() {
     watch: (state, callback) => callback(state.value),
     currentKb: { value: { id: 7 } },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    defineExpose(methods) { sandbox.exposed = methods },
     defineProps: () => ({ chatBusy: false }),
     defineEmits: () => (...args) => events.push(args),
     api: {
@@ -32,7 +33,7 @@ function subject() {
     },
   }
   vm.runInNewContext(`${source}\nglobalThis.subject = { query, handleSearch, handleSubmit, handleKeydown, imageFile, handlePaste, handleImageInputChange, handleDrop, clearImage, imagePreview, canSubmit };`, sandbox)
-  return { ...sandbox.subject, calls, events, wiki, revoked, unmount }
+  return { ...sandbox.subject, ...sandbox.exposed, calls, events, wiki, revoked, unmount }
 }
 
 test('search-only uses mixed retrieval and forwards Wiki results', async () => {
@@ -165,4 +166,13 @@ test('image picker and drag-and-drop attach image for image search', () => {
   assert.equal(s.imageFile.value, dropped)
   assert.equal(s.imagePreview.value, 'blob:dropped.jpg')
   assert.deepEqual(s.revoked, ['blob:picked.png'])
+})
+
+test('graph selection drafts a scoped question without submitting it', () => {
+  const s = subject()
+  s.fillPrompt('有哪些与「知识检索」相关的资料？')
+  assert.equal(s.query.value, '有哪些与「知识检索」相关的资料？')
+  assert.equal(s.scopeId.value, 7)
+  assert.equal(s.events.length, 0)
+  assert.equal(s.calls.length, 0)
 })
