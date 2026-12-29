@@ -39,6 +39,7 @@ const selectedEntityType = ref('')
 const selectedEntity = ref(null)
 const showEntityDetail = ref(false)
 const viewMode = ref('graph')
+const fullscreen = ref(false)
 
 const entityTypes = computed(() =>
   Object.entries(stats.value?.entity_types || {}).map(([type, count]) => ({
@@ -144,12 +145,14 @@ watch(
   <Teleport to="body">
     <div
       class="upload-overlay"
+      :class="{ 'is-fullscreen': fullscreen }"
       @click.self="emit('close')"
       @keydown.esc="emit('close')"
     >
       <section
         v-dialog
         class="graph-dialog"
+        :class="{ 'is-fullscreen': fullscreen }"
         role="dialog"
         aria-modal="true"
         :aria-label="title"
@@ -159,16 +162,28 @@ watch(
             <h2>{{ title }}</h2>
             <p>{{ subtitle || '查看文档中抽取的实体与关系。' }}</p>
           </div>
-          <button
-            class="plain-button"
-            aria-label="关闭知识图谱"
-            @click="emit('close')"
-          >
-            ✕
-          </button>
+          <div class="flex items-center gap-1">
+            <button
+              type="button"
+              class="plain-button"
+              :title="fullscreen ? '退出全屏' : '全屏查看'"
+              :aria-label="fullscreen ? '退出全屏' : '全屏查看'"
+              @click="fullscreen = !fullscreen"
+            >
+              {{ fullscreen ? '退出全屏' : '全屏' }}
+            </button>
+            <button
+              type="button"
+              class="plain-button"
+              aria-label="关闭知识图谱"
+              @click="emit('close')"
+            >
+              ✕
+            </button>
+          </div>
         </div>
         <div class="graph-dialog-body">
-          <div class="graph-summary">
+          <div class="graph-summary tabular-nums">
             <span v-for="item in summary" :key="item.label"
               >{{ item.label }} <b>{{ item.value }}</b></span
             >
@@ -177,12 +192,14 @@ watch(
             }}</span>
             <span class="graph-view-toggle">
               <button
+                type="button"
                 :class="{ active: viewMode === 'graph' }"
                 @click="viewMode = 'graph'"
               >
                 图形
               </button>
               <button
+                type="button"
                 :class="{ active: viewMode === 'list' }"
                 @click="viewMode = 'list'"
               >
@@ -197,6 +214,7 @@ watch(
             :kb-id="kbId"
             :file-id="fileId"
             :max-nodes="maxNodes"
+            :fullscreen="fullscreen"
           />
 
           <template v-else>

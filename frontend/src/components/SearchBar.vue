@@ -20,6 +20,10 @@ try {
 const error = ref('')
 const imageFile = ref(null)
 const imagePreview = ref('')
+const imageInput = ref(null)
+const isDragOver = ref(false)
+let searchController = null
+let searchSeq = 0
 const canSubmit = computed(() => !busy.value && !props.chatBusy && Boolean(imageFile.value || query.value.trim()))
 
 const localSelectedKb = ref({ id: null, name: '所有知识库' })
@@ -64,28 +68,50 @@ const handleSearch = async () => {
       )
     } catch {}
   }
+  searchController?.abort()
+  searchController = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const seq = ++searchSeq
   busy.value = true
-  emit('search-start')
+  emit('search-start', query.value.trim())
 
   try {
     let results = []
     if (imageFile.value) {
-      results = await api.searchImage(
-        imageFile.value,
-        query.value,
-        localSelectedKb.value?.id,
-      )
+      results = searchController
+        ? await api.searchImage(
+            imageFile.value,
+            query.value,
+            localSelectedKb.value?.id,
+            null,
+            searchController.signal,
+          )
+        : await api.searchImage(
+            imageFile.value,
+            query.value,
+            localSelectedKb.value?.id,
+          )
     } else {
-      results = await api.search(query.value, localSelectedKb.value?.id)
+      results = searchController
+        ? await api.search(
+            query.value,
+            localSelectedKb.value?.id,
+            null,
+            searchController.signal,
+          )
+        : await api.search(query.value, localSelectedKb.value?.id)
     }
+    if (seq !== searchSeq) return
     emit('search', results)
   } catch (e) {
+    if (seq !== searchSeq || e?.name === 'AbortError') return
     error.value = e.message
     emit('search-error')
     emit('search', [])
   } finally {
-    busy.value = false
-    emit('search-end')
+    if (seq === searchSeq) {
+      busy.value = false
+      emit('search-end')
+    }
   }
 }
 
@@ -105,6 +131,16 @@ const clearImage = () => {
   if (imagePreview.value) URL.revokeObjectURL(imagePreview.value)
   imagePreview.value = ''
   imageFile.value = null
+  if (imageInput.value) imageInput.value.value = ''
+}
+
+const attachImageFile = (file) => {
+  if (!file || !file.type?.startsWith('image/')) return false
+  clearImage()
+  imageFile.value = file
+  imagePreview.value = URL.createObjectURL(file)
+  error.value = ''
+  return true
 }
 
 const handlePaste = (event) => {
@@ -112,19 +148,43 @@ const handlePaste = (event) => {
   const file = items.find((item) => item.type.startsWith('image/'))?.getAsFile()
   if (!file) return
   event.preventDefault()
-  clearImage()
-  imageFile.value = file
-  imagePreview.value = URL.createObjectURL(file)
-  error.value = ''
+  attachImageFile(file)
 }
 
-onBeforeUnmount(clearImage)
+const handleImageInputChange = (event) => {
+  const file = event.target?.files?.[0]
+  if (file) attachImageFile(file)
+}
+
+const handleDrop = (event) => {
+  isDragOver.value = false
+  const file = Array.from(event.dataTransfer?.files || []).find((item) =>
+    item.type?.startsWith('image/'),
+  )
+  if (file) attachImageFile(file)
+}
+
+onBeforeUnmount(() => {
+  searchSeq++
+  searchController?.abort()
+  clearImage()
+})
 
 const handleKeydown = (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault?.()
     handleSubmit()
   }
+}
+
+const askPrompt = (text) => {
+  if (!text || busy.value || props.chatBusy) return
+  query.value = text
+  handleSubmit()
+}
+
+if (typeof defineExpose === 'function') {
+  defineExpose({ askPrompt })
 }
 </script>
 
@@ -137,8 +197,12 @@ const handleKeydown = (e) => {
     />
 
     <div
-      class="search-composer overflow-hidden border border-slate-200 bg-white shadow-sm"
+      class="search-composer overflow-hidden border border-slate-200 bg-white shadow-sm transition-colors"
+      :class="{ 'ring-2 ring-blue-400 border-blue-400': isDragOver }"
       @paste="handlePaste"
+      @dragover.prevent="isDragOver = true"
+      @dragleave.prevent="isDragOver = false"
+      @drop.prevent="handleDrop"
     >
       <!-- Search input row -->
       <div class="flex items-center gap-3 px-4 py-3 sm:px-5">
@@ -167,11 +231,32 @@ const handleKeydown = (e) => {
           class="min-w-0 max-h-48 flex-1 resize-y border-0 bg-transparent px-0 text-base text-slate-800 shadow-none outline-none placeholder:text-slate-400 focus:ring-0"
           @keydown="handleKeydown"
         />
+        <input
+          ref="imageInput"
+          type="file"
+          accept="image/*"
+          class="hidden"
+          aria-label="选择图片以图搜图"
+          @change="handleImageInputChange"
+        />
+        <button
+          type="button"
+          class="plain-button shrink-0"
+          title="上传或粘贴图片进行以图搜图"
+          aria-label="上传图片搜索"
+          @click="imageInput?.click()"
+        >
+          <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="14" rx="2" stroke-width="1.8" />
+            <circle cx="8.5" cy="10" r="1.5" stroke-width="1.8" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="m21 15-5-5L5 19" />
+          </svg>
+        </button>
         <button type="button" class="secondary-button shrink-0" :disabled="!canSubmit" @click="handleSearch">仅搜索</button>
         <button
           type="button"
           :disabled="!canSubmit"
-          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
+          class="primary-button button-icon shrink-0"
           :aria-label="imageFile ? '搜索图片' : '发送问题'"
           @click="handleSubmit"
         >
@@ -192,7 +277,7 @@ const handleKeydown = (e) => {
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/60 px-4 py-2 sm:px-5">
-        <span class="text-xs text-slate-400">Enter 发送 · Shift+Enter 换行 · 粘贴图片搜索<span v-if="!imageFile && query.length" :class="{ 'text-red-600': [...query.trim()].length > 4000 }"> · {{ [...query.trim()].length }}/4000</span></span>
+        <span class="text-xs text-slate-400">Enter 发送 · Shift+Enter 换行 · 支持上传/粘贴/拖拽图片搜索<span v-if="!imageFile && query.length" :class="{ 'text-red-600': [...query.trim()].length > 4000 }"> · {{ [...query.trim()].length }}/4000</span></span>
         <!-- Scope chip -->
         <button
           type="button"

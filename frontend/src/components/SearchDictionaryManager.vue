@@ -1,7 +1,16 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
-import { vDialog } from '../dialog'
+import { confirmDialog } from '../feedback'
+import BaseModal from './BaseModal.vue'
+import Pagination from './Pagination.vue'
+
+const props = defineProps({
+  active: {
+    type: Boolean,
+    default: true,
+  },
+})
 
 const loading = ref(false)
 const statusLoading = ref(false)
@@ -9,11 +18,12 @@ const busy = ref(false)
 const publishLoading = ref(false)
 const error = ref('')
 const success = ref('')
+const activeSection = ref('lexicon') // lexicon | synonym
+const showRebuildDetails = ref(false)
 const pendingChanges = ref(Number(localStorage.getItem('htknow_lexicon_pending') || 0))
 const selectedLexicons = ref([])
 const selectedSynonyms = ref([])
 const batchProgress = ref(null)
-const confirmDialog = ref(null)
 const markLexiconChanged = () => {
   pendingChanges.value++
   localStorage.setItem('htknow_lexicon_pending', String(pendingChanges.value))
@@ -23,6 +33,8 @@ const lexiconQuery = ref('')
 const lexiconEnabledFilter = ref('all')
 const lexicons = ref([])
 const lexiconTotal = ref(0)
+const lexiconPage = ref(1)
+const lexiconPageSize = ref(20)
 const newLexiconTerm = ref('')
 const newLexiconFreq = ref('')
 const newLexiconTag = ref('')
@@ -32,6 +44,8 @@ const synonymQuery = ref('')
 const synonymEnabledFilter = ref('all')
 const synonyms = ref([])
 const synonymTotal = ref(0)
+const synonymPage = ref(1)
+const synonymPageSize = ref(20)
 const newSynonymTerm = ref('')
 const newSynonymValue = ref('')
 const newSynonymWeight = ref('1')
@@ -39,7 +53,15 @@ const newSynonymBidirectional = ref(true)
 const newSynonymEnabled = ref(true)
 
 const editDialog = ref(null)
-const editForm = ref({ term: '', synonym: '', freq: '', tag: '', weight: 1, bidirectional: true, enabled: true })
+const editForm = ref({
+  term: '',
+  synonym: '',
+  freq: '',
+  tag: '',
+  weight: 1,
+  bidirectional: true,
+  enabled: true,
+})
 
 const rebuildStatus = ref({
   job_id: null,
@@ -109,37 +131,51 @@ const clearTips = () => {
   success.value = ''
 }
 
-const refreshStatus = async () => {
-  statusLoading.value = true
+const refreshStatus = async ({ silent = false } = {}) => {
+  if (!silent) statusLoading.value = true
   try {
     rebuildStatus.value = await api.getIndexRebuildStatus()
   } catch (e) {
-    error.value = e?.message || '获取重建状态失败'
+    if (!silent) error.value = e?.message || '获取重建状态失败'
   } finally {
-    statusLoading.value = false
+    if (!silent) statusLoading.value = false
   }
 }
 
-const refreshLexicons = async () => {
+const refreshLexicons = async ({ resetPage = false } = {}) => {
+  if (resetPage) lexiconPage.value = 1
+  selectedLexicons.value = []
   const data = await api.listLexicons({
     q: lexiconQuery.value.trim() || undefined,
     enabled: resolveEnabledFilter(lexiconEnabledFilter.value),
-    limit: 100,
-    offset: 0,
+    limit: lexiconPageSize.value,
+    offset: (lexiconPage.value - 1) * lexiconPageSize.value,
   })
   lexicons.value = data?.items || []
   lexiconTotal.value = Number(data?.total || 0)
+  const maxPage = Math.max(1, Math.ceil(lexiconTotal.value / lexiconPageSize.value))
+  if (lexiconPage.value > maxPage) {
+    lexiconPage.value = maxPage
+    await refreshLexicons()
+  }
 }
 
-const refreshSynonyms = async () => {
+const refreshSynonyms = async ({ resetPage = false } = {}) => {
+  if (resetPage) synonymPage.value = 1
+  selectedSynonyms.value = []
   const data = await api.listSynonyms({
     q: synonymQuery.value.trim() || undefined,
     enabled: resolveEnabledFilter(synonymEnabledFilter.value),
-    limit: 100,
-    offset: 0,
+    limit: synonymPageSize.value,
+    offset: (synonymPage.value - 1) * synonymPageSize.value,
   })
   synonyms.value = data?.items || []
   synonymTotal.value = Number(data?.total || 0)
+  const maxPage = Math.max(1, Math.ceil(synonymTotal.value / synonymPageSize.value))
+  if (synonymPage.value > maxPage) {
+    synonymPage.value = maxPage
+    await refreshSynonyms()
+  }
 }
 
 const refreshAll = async () => {
@@ -199,28 +235,52 @@ const submitLexicon = async () => {
 const editLexicon = (item) => {
   clearTips()
   editDialog.value = { type: 'lexicon', item }
-  editForm.value = { term: item.term || '', freq: item.freq ?? '', tag: item.tag || '', enabled: Boolean(item.enabled) }
+  editForm.value = {
+    term: item.term || '',
+    freq: item.freq ?? '',
+    tag: item.tag || '',
+    enabled: Boolean(item.enabled),
+  }
 }
 
 const editSynonym = (item) => {
   clearTips()
   editDialog.value = { type: 'synonym', item }
-  editForm.value = { term: item.term || '', synonym: item.synonym || '', weight: item.weight ?? 1, bidirectional: Boolean(item.bidirectional), enabled: Boolean(item.enabled) }
+  editForm.value = {
+    term: item.term || '',
+    synonym: item.synonym || '',
+    weight: item.weight ?? 1,
+    bidirectional: Boolean(item.bidirectional),
+    enabled: Boolean(item.enabled),
+  }
 }
 
-const closeEditDialog = () => { if (!busy.value) editDialog.value = null }
+const closeEditDialog = () => {
+  if (!busy.value) editDialog.value = null
+}
 
 const submitEdit = async () => {
   if (!editDialog.value || busy.value) return
   const form = editForm.value
-  if (!String(form.term || '').trim()) { error.value = '原词不能为空'; return }
+  if (!String(form.term || '').trim()) {
+    error.value = '原词不能为空'
+    return
+  }
   busy.value = true
   try {
     if (editDialog.value.type === 'lexicon') {
-      const payload = { term: String(form.term).trim(), enabled: Boolean(form.enabled), tag: String(form.tag || '').trim() }
+      const payload = {
+        term: String(form.term).trim(),
+        enabled: Boolean(form.enabled),
+        tag: String(form.tag || '').trim(),
+      }
       if (String(form.freq || '').trim()) {
         const freq = Number(form.freq)
-        if (!Number.isInteger(freq) || freq <= 0) { error.value = '词频必须是正整数'; busy.value = false; return }
+        if (!Number.isInteger(freq) || freq <= 0) {
+          error.value = '词频必须是正整数'
+          busy.value = false
+          return
+        }
         payload.freq = freq
       }
       await api.updateLexicon(editDialog.value.item.id, payload)
@@ -230,9 +290,23 @@ const submitEdit = async () => {
     } else {
       const synonym = String(form.synonym || '').trim()
       const weight = Number(form.weight)
-      if (!synonym) { error.value = '同义词不能为空'; busy.value = false; return }
-      if (!Number.isFinite(weight) || weight <= 0) { error.value = '权重必须大于 0'; busy.value = false; return }
-      await api.updateSynonym(editDialog.value.item.id, { term: String(form.term).trim(), synonym, weight, bidirectional: Boolean(form.bidirectional), enabled: Boolean(form.enabled) })
+      if (!synonym) {
+        error.value = '同义词不能为空'
+        busy.value = false
+        return
+      }
+      if (!Number.isFinite(weight) || weight <= 0) {
+        error.value = '权重必须大于 0'
+        busy.value = false
+        return
+      }
+      await api.updateSynonym(editDialog.value.item.id, {
+        term: String(form.term).trim(),
+        synonym,
+        weight,
+        bidirectional: Boolean(form.bidirectional),
+        enabled: Boolean(form.enabled),
+      })
       success.value = '同义词已更新'
       await refreshSynonyms()
     }
@@ -243,6 +317,7 @@ const submitEdit = async () => {
     busy.value = false
   }
 }
+
 const toggleLexicon = async (item) => {
   if (busy.value) return
   clearTips()
@@ -312,7 +387,6 @@ const submitSynonym = async () => {
   }
 }
 
-
 const toggleSynonym = async (item) => {
   if (busy.value) return
   clearTips()
@@ -342,17 +416,19 @@ const deleteSynonym = async (item) => {
   }
 }
 
-const requestDelete = (type, item) => {
-  confirmDialog.value = {
+const requestDelete = async (type, item) => {
+  const confirmed = await confirmDialog({
     title: type === 'lexicon' ? '删除词条' : '删除同义词',
-    message: type === 'lexicon' ? `确定删除“${item.term}”吗？` : `确定删除“${item.term} → ${item.synonym}”吗？`,
-    action: () => type === 'lexicon' ? deleteLexicon(item) : deleteSynonym(item),
-  }
-}
-const confirmAction = async () => {
-  const action = confirmDialog.value?.action
-  confirmDialog.value = null
-  await action?.()
+    message:
+      type === 'lexicon'
+        ? `确定删除词条「${item.term}」吗？此操作无法撤销。`
+        : `确定删除同义词「${item.term} → ${item.synonym}」吗？此操作无法撤销。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!confirmed) return
+  if (type === 'lexicon') await deleteLexicon(item)
+  else await deleteSynonym(item)
 }
 
 const batchSetEnabled = async (type, enabled) => {
@@ -362,27 +438,53 @@ const batchSetEnabled = async (type, enabled) => {
   batchProgress.value = { done: 0, total: 0, action: enabled ? '启用' : '停用' }
   clearTips()
   try {
-    const items = (type === 'lexicon' ? lexicons.value : synonyms.value).filter((item) => ids.includes(item.id) && item.enabled !== enabled)
+    const items = (type === 'lexicon' ? lexicons.value : synonyms.value).filter(
+      (item) => ids.includes(item.id) && item.enabled !== enabled,
+    )
     batchProgress.value.total = items.length
-    const outcomes = await Promise.allSettled(items.map((item) => {
-      const task = type === 'lexicon' ? api.toggleLexiconEnabled(item.id, enabled) : api.toggleSynonymEnabled(item.id, enabled)
-      return task.finally(() => { batchProgress.value.done++ })
-    }))
+    const outcomes = await Promise.allSettled(
+      items.map((item) => {
+        const task =
+          type === 'lexicon'
+            ? api.toggleLexiconEnabled(item.id, enabled)
+            : api.toggleSynonymEnabled(item.id, enabled)
+        return task.finally(() => {
+          batchProgress.value.done++
+        })
+      }),
+    )
     const failed = outcomes.filter((result) => result.status === 'rejected').length
     const succeeded = items.length - failed
-    if (type === 'lexicon' && succeeded) { pendingChanges.value += succeeded; localStorage.setItem('htknow_lexicon_pending', String(pendingChanges.value)) }
+    if (type === 'lexicon' && succeeded) {
+      pendingChanges.value += succeeded
+      localStorage.setItem('htknow_lexicon_pending', String(pendingChanges.value))
+    }
     selectedLexicons.value = []
     selectedSynonyms.value = []
     await (type === 'lexicon' ? refreshLexicons() : refreshSynonyms())
     success.value = `已${enabled ? '启用' : '停用'} ${succeeded} 条记录${failed ? `，${failed} 条失败` : ''}`
-  } catch (e) { error.value = e?.message || '批量操作失败' }
-  finally { busy.value = false; setTimeout(() => { batchProgress.value = null }, 1200) }
+  } catch (e) {
+    error.value = e?.message || '批量操作失败'
+  } finally {
+    busy.value = false
+    setTimeout(() => {
+      batchProgress.value = null
+    }, 1200)
+  }
 }
-const requestBatchDelete = (type) => {
+
+const requestBatchDelete = async (type) => {
   const count = type === 'lexicon' ? selectedLexicons.value.length : selectedSynonyms.value.length
   if (!count) return
-  confirmDialog.value = { title: `批量删除${type === 'lexicon' ? '词条' : '同义词'}`, message: `确定删除选中的 ${count} 条记录吗？`, action: () => batchDelete(type) }
+  const confirmed = await confirmDialog({
+    title: `批量删除${type === 'lexicon' ? '词条' : '同义词'}`,
+    message: `确定删除选中的 ${count} 条记录吗？此操作无法撤销。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (confirmed) await batchDelete(type)
 }
+
 const batchDelete = async (type) => {
   const ids = [...(type === 'lexicon' ? selectedLexicons.value : selectedSynonyms.value)]
   if (!ids.length || busy.value) return
@@ -390,19 +492,32 @@ const batchDelete = async (type) => {
   batchProgress.value = { done: 0, total: ids.length, action: '删除' }
   clearTips()
   try {
-    const outcomes = await Promise.allSettled(ids.map((id) => {
-      const task = type === 'lexicon' ? api.deleteLexicon(id) : api.deleteSynonym(id)
-      return task.finally(() => { batchProgress.value.done++ })
-    }))
+    const outcomes = await Promise.allSettled(
+      ids.map((id) => {
+        const task = type === 'lexicon' ? api.deleteLexicon(id) : api.deleteSynonym(id)
+        return task.finally(() => {
+          batchProgress.value.done++
+        })
+      }),
+    )
     const failed = outcomes.filter((result) => result.status === 'rejected').length
     const succeeded = ids.length - failed
-    if (type === 'lexicon' && succeeded) { pendingChanges.value += succeeded; localStorage.setItem('htknow_lexicon_pending', String(pendingChanges.value)) }
+    if (type === 'lexicon' && succeeded) {
+      pendingChanges.value += succeeded
+      localStorage.setItem('htknow_lexicon_pending', String(pendingChanges.value))
+    }
     selectedLexicons.value = []
     selectedSynonyms.value = []
     await (type === 'lexicon' ? refreshLexicons() : refreshSynonyms())
     success.value = `已删除 ${succeeded} 条记录${failed ? `，${failed} 条失败` : ''}`
-  } catch (e) { error.value = e?.message || '批量删除失败' }
-  finally { busy.value = false; setTimeout(() => { batchProgress.value = null }, 1200) }
+  } catch (e) {
+    error.value = e?.message || '批量删除失败'
+  } finally {
+    busy.value = false
+    setTimeout(() => {
+      batchProgress.value = null
+    }, 1200)
+  }
 }
 
 const publishLexicon = async () => {
@@ -422,17 +537,6 @@ const publishLexicon = async () => {
   }
 }
 
-const startStatusPolling = () => {
-  if (statusPollTimer) return
-  statusPollTimer = setInterval(async () => {
-    try {
-      await refreshStatus()
-    } catch (_) {
-      // ignore in background polling
-    }
-  }, 3000)
-}
-
 const stopStatusPolling = () => {
   if (statusPollTimer) {
     clearInterval(statusPollTimer)
@@ -440,312 +544,435 @@ const stopStatusPolling = () => {
   }
 }
 
-onMounted(async () => {
-  await refreshAll()
-  startStatusPolling()
+const syncStatusPolling = () => {
+  if (props.active && isRebuilding.value) {
+    if (!statusPollTimer) {
+      statusPollTimer = setInterval(() => {
+        if (!document.hidden && props.active) refreshStatus({ silent: true })
+      }, 3000)
+    }
+  } else {
+    stopStatusPolling()
+  }
+}
+
+watch([() => props.active, isRebuilding], ([active]) => {
+  if (active) refreshStatus({ silent: true })
+  syncStatusPolling()
 })
 
-onBeforeUnmount(() => {
-  stopStatusPolling()
+onMounted(async () => {
+  await refreshAll()
+  syncStatusPolling()
 })
+
+onBeforeUnmount(stopStatusPolling)
 </script>
 
 <template>
-  <div class="space-y-6">
-    <div class="bg-white rounded-2xl border border-slate-200 p-6">
+  <div class="space-y-5">
+    <!-- Unified compact header + rebuild status banner -->
+    <div class="dict-status-banner" :class="{ 'has-pending': pendingChanges > 0 }">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 class="text-xl font-semibold text-slate-800">词表发布与索引重建</h3>
-          <p class="text-slate-500 text-sm mt-1">词表改动在“发布”后生效，发布会暂停解析并重建索引。</p>
-          <p v-if="pendingChanges" class="pending-changes">{{ pendingChanges }} 项修改等待发布</p>
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <h1 class="text-xl font-semibold text-slate-800 m-0">词表与同义词</h1>
+            <span :class="['inline-flex px-2.5 py-0.5 rounded-full border text-xs font-medium', statusBadgeClass]">
+              索引状态：{{ rebuildStatus.status || 'idle' }}
+            </span>
+            <span v-if="pendingChanges" class="pending-changes tabular-nums">
+              {{ pendingChanges }} 项待发布
+            </span>
+          </div>
+          <p class="text-slate-500 text-xs mt-1">
+            词表改动在「发布并重建索引」后生效；同义词保存后查询立即生效。
+          </p>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <button
-            @click="refreshAll"
+            type="button"
+            class="plain-button text-xs"
+            :aria-expanded="showRebuildDetails || isRebuilding"
+            @click="showRebuildDetails = !showRebuildDetails"
+          >
+            {{ showRebuildDetails ? '收起详情' : '任务详情' }}
+          </button>
+          <button
+            type="button"
+            class="secondary-button button-sm"
             :disabled="loading || busy || publishLoading"
-            class="px-4 py-2 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:border-slate-300 disabled:opacity-50 disabled:cursor-not-allowed"
+            @click="refreshAll"
           >
             刷新
           </button>
           <button
-            @click="publishLexicon"
+            type="button"
+            class="primary-button button-sm"
             :disabled="publishLoading || isRebuilding || !pendingChanges"
-            class="px-4 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+            @click="publishLexicon"
           >
             {{ publishLoading ? '发布中...' : '发布并重建索引' }}
           </button>
         </div>
       </div>
 
-      <div class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
-        <div class="rounded-xl border border-slate-200 p-3">
-          <div class="text-xs text-slate-400 mb-1">状态</div>
-          <span :class="['inline-flex px-2.5 py-1 rounded-full border text-xs font-medium', statusBadgeClass]">
-            {{ rebuildStatus.status || 'idle' }}
-          </span>
+      <div v-if="isRebuilding || showRebuildDetails" class="pt-2.5 border-t border-slate-200/70 space-y-2.5">
+        <div>
+          <div class="flex justify-between text-xs text-slate-500 mb-1 tabular-nums">
+            <span>阶段：{{ rebuildStatus.phase || '-' }} · 进度 {{ progressText }}</span>
+            <span>{{ progressPercent.toFixed(1) }}%</span>
+          </div>
+          <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+            <div class="h-full bg-blue-600 transition-all" :style="{ width: `${progressPercent}%` }" />
+          </div>
         </div>
-        <div class="rounded-xl border border-slate-200 p-3">
-          <div class="text-xs text-slate-400 mb-1">阶段</div>
-          <div class="text-sm text-slate-700">{{ rebuildStatus.phase || '-' }}</div>
-        </div>
-        <div class="rounded-xl border border-slate-200 p-3">
-          <div class="text-xs text-slate-400 mb-1">任务 ID</div>
-          <div class="text-sm text-slate-700">{{ rebuildStatus.job_id ?? '-' }}</div>
-        </div>
-      </div>
-
-      <div class="mt-4">
-        <div class="flex justify-between text-xs text-slate-500 mb-1">
-          <span>进度 {{ progressText }}</span>
-          <span>{{ progressPercent.toFixed(1) }}%</span>
-        </div>
-        <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-          <div class="h-full bg-linear-to-r from-blue-500 to-indigo-600" :style="{ width: `${progressPercent}%` }" />
-        </div>
-      </div>
-
-      <div class="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
-        <div class="rounded-lg bg-slate-50 px-3 py-2">
-          <div class="text-slate-400">已运行</div>
-          <div class="text-slate-700">{{ formatSecs(rebuildStatus.elapsed_secs) }}</div>
-        </div>
-        <div class="rounded-lg bg-slate-50 px-3 py-2">
-          <div class="text-slate-400">ETA</div>
-          <div class="text-slate-700">{{ formatSecs(rebuildStatus.eta_secs) }}</div>
-        </div>
-        <div class="rounded-lg bg-slate-50 px-3 py-2">
-          <div class="text-slate-400">开始时间</div>
-          <div class="text-slate-700">{{ formatTime(rebuildStatus.started_at) }}</div>
-        </div>
-        <div class="rounded-lg bg-slate-50 px-3 py-2">
-          <div class="text-slate-400">最近更新</div>
-          <div class="text-slate-700">{{ formatTime(rebuildStatus.updated_at) }}</div>
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs tabular-nums">
+          <div class="rounded-lg bg-slate-50 px-3 py-1.5">
+            <span class="text-slate-400">任务 ID：</span>
+            <span class="text-slate-700">{{ rebuildStatus.job_id ?? '-' }}</span>
+          </div>
+          <div class="rounded-lg bg-slate-50 px-3 py-1.5">
+            <span class="text-slate-400">已运行：</span>
+            <span class="text-slate-700">{{ formatSecs(rebuildStatus.elapsed_secs) }}</span>
+          </div>
+          <div class="rounded-lg bg-slate-50 px-3 py-1.5">
+            <span class="text-slate-400">ETA：</span>
+            <span class="text-slate-700">{{ formatSecs(rebuildStatus.eta_secs) }}</span>
+          </div>
+          <div class="rounded-lg bg-slate-50 px-3 py-1.5">
+            <span class="text-slate-400">开始：</span>
+            <span class="text-slate-700">{{ formatTime(rebuildStatus.started_at) }}</span>
+          </div>
+          <div class="rounded-lg bg-slate-50 px-3 py-1.5">
+            <span class="text-slate-400">更新：</span>
+            <span class="text-slate-700">{{ formatTime(rebuildStatus.updated_at) }}</span>
+          </div>
         </div>
       </div>
 
-      <p v-if="statusLoading" class="mt-3 text-xs text-slate-500">状态刷新中...</p>
-      <p v-if="rebuildStatus.error" class="mt-3 text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg p-3">
+      <p v-if="statusLoading" class="text-xs text-slate-500 m-0">状态刷新中...</p>
+      <p v-if="rebuildStatus.error" class="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg p-2.5 m-0">
         {{ rebuildStatus.error }}
       </p>
-      <p v-if="success" class="mt-3 text-sm text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg p-3">
+      <p v-if="success" class="text-sm text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg p-2.5 m-0">
         {{ success }}
       </p>
-      <p v-if="error" class="mt-3 text-sm text-red-700 bg-red-50 border border-red-100 rounded-lg p-3">
+      <p v-if="error" role="alert" class="text-sm text-red-700 bg-red-50 border border-red-100 rounded-lg p-2.5 m-0">
         {{ error }}
       </p>
     </div>
 
-    <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
-      <section class="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-        <div class="flex items-center justify-between">
-          <h3 class="text-lg font-semibold text-slate-800">词表管理</h3>
-          <span class="text-xs text-slate-500">共 {{ lexiconTotal }} 条</span>
+    <!-- Full-width tabs for Lexicon vs Synonym -->
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+      <div class="view-tabs dict-tabs px-6" role="tablist" aria-label="词典模块切换">
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeSection === 'lexicon'"
+          :class="{ active: activeSection === 'lexicon' }"
+          @click="activeSection = 'lexicon'"
+        >
+          词表管理 <span class="text-xs opacity-70 tabular-nums">({{ lexiconTotal }})</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeSection === 'synonym'"
+          :class="{ active: activeSection === 'synonym' }"
+          @click="activeSection = 'synonym'"
+        >
+          同义词管理 <span class="text-xs opacity-70 tabular-nums">({{ synonymTotal }})</span>
+        </button>
+      </div>
+
+      <section v-if="activeSection === 'lexicon'" class="p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2 flex-1">
+            <input
+              v-model="lexiconQuery"
+              type="text"
+              class="min-w-[200px] flex-1 max-w-sm px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              placeholder="搜索词条 (term)"
+              @keyup.enter="refreshLexicons({ resetPage: true })"
+            />
+            <select v-model="lexiconEnabledFilter" aria-label="按启用状态筛选词表" class="px-3 py-2 border border-slate-200 rounded-lg text-sm">
+              <option value="all">全部状态</option>
+              <option value="enabled">仅启用</option>
+              <option value="disabled">仅停用</option>
+            </select>
+            <button
+              type="button"
+              class="secondary-button button-sm"
+              @click="refreshLexicons({ resetPage: true })"
+            >
+              筛选
+            </button>
+          </div>
+          <span class="text-xs text-slate-500 tabular-nums">共 {{ lexiconTotal }} 条</span>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-2">
-          <input
-            v-model="lexiconQuery"
-            type="text"
-            class="md:col-span-2 px-3 py-2 border border-slate-200 rounded-lg text-sm"
-            placeholder="搜索 term"
-          />
-          <select v-model="lexiconEnabledFilter" class="px-3 py-2 border border-slate-200 rounded-lg text-sm">
-            <option value="all">全部</option>
-            <option value="enabled">仅启用</option>
-            <option value="disabled">仅停用</option>
-          </select>
-          <button
-            @click="refreshLexicons"
-            class="px-3 py-2 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 text-sm"
-          >
-            筛选
-          </button>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-5 gap-2">
-          <input v-model="newLexiconTerm" type="text" class="px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder="term" />
-          <input v-model="newLexiconFreq" type="number" min="1" class="px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder="freq" />
-          <input v-model="newLexiconTag" type="text" class="px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder="tag" />
-          <label class="px-3 py-2 border border-slate-200 rounded-lg text-sm flex items-center gap-2">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto_auto] gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
+          <input v-model="newLexiconTerm" type="text" class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white" placeholder="新增词条 (term)" />
+          <input v-model="newLexiconFreq" type="number" min="1" class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white" placeholder="词频 (可选)" />
+          <input v-model="newLexiconTag" type="text" class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white" placeholder="词性 (可选)" />
+          <label class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white flex items-center gap-2 whitespace-nowrap">
             <input v-model="newLexiconEnabled" type="checkbox" />
             启用
           </label>
           <button
-            @click="submitLexicon"
+            type="button"
+            class="primary-button button-sm"
             :disabled="busy"
-            class="px-3 py-2 rounded-lg bg-slate-900 text-white text-sm hover:bg-slate-800 disabled:opacity-50"
+            @click="submitLexicon"
           >
-            新增
+            ＋ 新增词条
           </button>
         </div>
 
-        <div v-if="selectedLexicons.length" class="batch-toolbar"><span>已选择 {{ selectedLexicons.length }} 项</span><span v-if="batchProgress">{{ batchProgress.action }}中 {{ batchProgress.done }} / {{ batchProgress.total }}</span><button :disabled="busy" @click="batchSetEnabled('lexicon', true)">启用</button><button :disabled="busy" @click="batchSetEnabled('lexicon', false)">停用</button><button class="text-red-600" :disabled="busy" @click="requestBatchDelete('lexicon')">删除</button><button :disabled="busy" @click="selectedLexicons = []">取消选择</button></div>
+        <div v-if="selectedLexicons.length" class="batch-toolbar">
+          <span class="tabular-nums">已选择 {{ selectedLexicons.length }} 项</span>
+          <span v-if="batchProgress" class="tabular-nums">{{ batchProgress.action }}中 {{ batchProgress.done }} / {{ batchProgress.total }}</span>
+          <button type="button" :disabled="busy" @click="batchSetEnabled('lexicon', true)">启用</button>
+          <button type="button" :disabled="busy" @click="batchSetEnabled('lexicon', false)">停用</button>
+          <button type="button" class="text-red-600" :disabled="busy" @click="requestBatchDelete('lexicon')">删除</button>
+          <button type="button" :disabled="busy" @click="selectedLexicons = []">取消选择</button>
+        </div>
 
         <div class="dictionary-table border border-slate-200 rounded-xl overflow-auto">
           <table class="w-full text-sm">
             <thead class="bg-slate-50 text-slate-500">
               <tr>
-                <th class="px-3 py-2"><input type="checkbox" aria-label="选择全部词条" :checked="lexicons.length > 0 && selectedLexicons.length === lexicons.length" @change="selectedLexicons = $event.target.checked ? lexicons.map(item => item.id) : []" /></th>
-                <th class="text-left px-3 py-2">term</th>
-                <th class="text-left px-3 py-2">freq</th>
-                <th class="text-left px-3 py-2">tag</th>
-                <th class="text-left px-3 py-2">状态</th>
-                <th class="text-right px-3 py-2">操作</th>
+                <th class="px-3 py-2.5 w-10">
+                  <input
+                    type="checkbox"
+                    aria-label="选择全部词条"
+                    :checked="lexicons.length > 0 && selectedLexicons.length === lexicons.length"
+                    @change="selectedLexicons = $event.target.checked ? lexicons.map((item) => item.id) : []"
+                  />
+                </th>
+                <th class="text-left px-3 py-2.5">词条</th>
+                <th class="text-left px-3 py-2.5">词频</th>
+                <th class="text-left px-3 py-2.5">词性</th>
+                <th class="text-left px-3 py-2.5">状态</th>
+                <th class="text-right px-3 py-2.5">操作</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="lexicons.length === 0">
-                <td colspan="6" class="px-3 py-6 text-center text-slate-400">暂无词表数据</td>
+                <td colspan="6" class="px-3 py-8 text-center text-slate-400">暂无词表数据</td>
               </tr>
-              <tr v-for="item in lexicons" :key="item.id" class="border-t border-slate-100">
-                <td class="px-3 py-2"><input v-model="selectedLexicons" type="checkbox" :value="item.id" :aria-label="`选择词条 ${item.term}`" /></td>
-                <td class="px-3 py-2 text-slate-800 break-all">{{ item.term }}</td>
-                <td class="px-3 py-2 text-slate-600">{{ item.freq ?? '-' }}</td>
-                <td class="px-3 py-2 text-slate-600">{{ item.tag || '-' }}</td>
-                <td class="px-3 py-2">
+              <tr v-for="item in lexicons" :key="item.id" class="border-t border-slate-100 hover:bg-slate-50/60">
+                <td class="px-3 py-2.5">
+                  <input v-model="selectedLexicons" type="checkbox" :value="item.id" :aria-label="`选择词条 ${item.term}`" />
+                </td>
+                <td class="px-3 py-2.5 text-slate-800 font-medium break-all">{{ item.term }}</td>
+                <td class="px-3 py-2.5 text-slate-600 tabular-nums">{{ item.freq ?? '-' }}</td>
+                <td class="px-3 py-2.5 text-slate-600">{{ item.tag || '-' }}</td>
+                <td class="px-3 py-2.5">
                   <span
                     :class="[
                       'px-2 py-0.5 rounded-full text-xs border',
-                      item.enabled ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-50 text-slate-500 border-slate-200'
+                      item.enabled
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-slate-50 text-slate-500 border-slate-200',
                     ]"
                   >
                     {{ item.enabled ? '启用' : '停用' }}
                   </span>
                 </td>
-                <td class="px-3 py-2">
-                  <div class="flex justify-end gap-1">
-                    <button @click="editLexicon(item)" class="px-2 py-1 text-xs border border-slate-200 rounded hover:bg-slate-50">编辑</button>
-                    <button @click="toggleLexicon(item)" class="px-2 py-1 text-xs border border-slate-200 rounded hover:bg-slate-50">
+                <td class="px-3 py-2.5">
+                  <div class="flex justify-end gap-1.5">
+                    <button type="button" class="px-2.5 py-1 text-xs border border-slate-200 rounded hover:bg-slate-50" @click="editLexicon(item)">编辑</button>
+                    <button type="button" class="px-2.5 py-1 text-xs border border-slate-200 rounded hover:bg-slate-50" @click="toggleLexicon(item)">
                       {{ item.enabled ? '停用' : '启用' }}
                     </button>
-                    <button @click="requestDelete('lexicon', item)" class="px-2 py-1 text-xs border border-red-200 text-red-600 rounded hover:bg-red-50">删除</button>
+                    <button type="button" class="px-2.5 py-1 text-xs border border-red-200 text-red-600 rounded hover:bg-red-50" @click="requestDelete('lexicon', item)">删除</button>
                   </div>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
+
+        <Pagination
+          v-if="lexiconTotal > lexiconPageSize"
+          v-model:page="lexiconPage"
+          v-model:size="lexiconPageSize"
+          :total="lexiconTotal"
+          :sizes="[20, 50, 100]"
+          @change="refreshLexicons"
+        />
       </section>
 
-      <section class="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-        <div class="flex items-center justify-between">
-          <h3 class="text-lg font-semibold text-slate-800">同义词管理</h3>
-          <span class="text-xs text-slate-500">共 {{ synonymTotal }} 条</span>
+      <section v-else class="p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2 flex-1">
+            <input
+              v-model="synonymQuery"
+              type="text"
+              class="min-w-[200px] flex-1 max-w-sm px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              placeholder="搜索原词或同义词"
+              @keyup.enter="refreshSynonyms({ resetPage: true })"
+            />
+            <select v-model="synonymEnabledFilter" aria-label="按启用状态筛选同义词" class="px-3 py-2 border border-slate-200 rounded-lg text-sm">
+              <option value="all">全部状态</option>
+              <option value="enabled">仅启用</option>
+              <option value="disabled">仅停用</option>
+            </select>
+            <button
+              type="button"
+              class="secondary-button button-sm"
+              @click="refreshSynonyms({ resetPage: true })"
+            >
+              筛选
+            </button>
+          </div>
+          <span class="text-xs text-slate-500 tabular-nums">共 {{ synonymTotal }} 条</span>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-2">
-          <input
-            v-model="synonymQuery"
-            type="text"
-            class="md:col-span-2 px-3 py-2 border border-slate-200 rounded-lg text-sm"
-            placeholder="搜索 term/synonym"
-          />
-          <select v-model="synonymEnabledFilter" class="px-3 py-2 border border-slate-200 rounded-lg text-sm">
-            <option value="all">全部</option>
-            <option value="enabled">仅启用</option>
-            <option value="disabled">仅停用</option>
-          </select>
-          <button
-            @click="refreshSynonyms"
-            class="px-3 py-2 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 text-sm"
-          >
-            筛选
-          </button>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-6 gap-2">
-          <input v-model="newSynonymTerm" type="text" class="px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder="term" />
-          <input v-model="newSynonymValue" type="text" class="px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder="synonym" />
-          <input v-model="newSynonymWeight" type="number" min="0.01" step="0.01" class="px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder="weight" />
-          <label class="px-3 py-2 border border-slate-200 rounded-lg text-sm flex items-center gap-2">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.5fr)_110px_auto_auto_auto] gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
+          <input v-model="newSynonymTerm" type="text" class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white" placeholder="原词" />
+          <input v-model="newSynonymValue" type="text" class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white" placeholder="同义词" />
+          <input v-model="newSynonymWeight" type="number" min="0.01" step="0.01" class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white" placeholder="权重" />
+          <label class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white flex items-center gap-2 whitespace-nowrap">
             <input v-model="newSynonymBidirectional" type="checkbox" />
             双向
           </label>
-          <label class="px-3 py-2 border border-slate-200 rounded-lg text-sm flex items-center gap-2">
+          <label class="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white flex items-center gap-2 whitespace-nowrap">
             <input v-model="newSynonymEnabled" type="checkbox" />
             启用
           </label>
           <button
-            @click="submitSynonym"
+            type="button"
+            class="primary-button button-sm"
             :disabled="busy"
-            class="px-3 py-2 rounded-lg bg-slate-900 text-white text-sm hover:bg-slate-800 disabled:opacity-50"
+            @click="submitSynonym"
           >
-            新增
+            ＋ 新增同义词
           </button>
         </div>
 
-        <div v-if="selectedSynonyms.length" class="batch-toolbar"><span>已选择 {{ selectedSynonyms.length }} 项</span><span v-if="batchProgress">{{ batchProgress.action }}中 {{ batchProgress.done }} / {{ batchProgress.total }}</span><button :disabled="busy" @click="batchSetEnabled('synonym', true)">启用</button><button :disabled="busy" @click="batchSetEnabled('synonym', false)">停用</button><button class="text-red-600" :disabled="busy" @click="requestBatchDelete('synonym')">删除</button><button :disabled="busy" @click="selectedSynonyms = []">取消选择</button></div>
+        <div v-if="selectedSynonyms.length" class="batch-toolbar">
+          <span class="tabular-nums">已选择 {{ selectedSynonyms.length }} 项</span>
+          <span v-if="batchProgress" class="tabular-nums">{{ batchProgress.action }}中 {{ batchProgress.done }} / {{ batchProgress.total }}</span>
+          <button type="button" :disabled="busy" @click="batchSetEnabled('synonym', true)">启用</button>
+          <button type="button" :disabled="busy" @click="batchSetEnabled('synonym', false)">停用</button>
+          <button type="button" class="text-red-600" :disabled="busy" @click="requestBatchDelete('synonym')">删除</button>
+          <button type="button" :disabled="busy" @click="selectedSynonyms = []">取消选择</button>
+        </div>
 
         <div class="dictionary-table border border-slate-200 rounded-xl overflow-auto">
           <table class="w-full text-sm">
             <thead class="bg-slate-50 text-slate-500">
               <tr>
-                <th class="px-3 py-2"><input type="checkbox" aria-label="选择全部同义词" :checked="synonyms.length > 0 && selectedSynonyms.length === synonyms.length" @change="selectedSynonyms = $event.target.checked ? synonyms.map(item => item.id) : []" /></th>
-                <th class="text-left px-3 py-2">term</th>
-                <th class="text-left px-3 py-2">synonym</th>
-                <th class="text-left px-3 py-2">权重</th>
-                <th class="text-left px-3 py-2">双向</th>
-                <th class="text-left px-3 py-2">状态</th>
-                <th class="text-right px-3 py-2">操作</th>
+                <th class="px-3 py-2.5 w-10">
+                  <input
+                    type="checkbox"
+                    aria-label="选择全部同义词"
+                    :checked="synonyms.length > 0 && selectedSynonyms.length === synonyms.length"
+                    @change="selectedSynonyms = $event.target.checked ? synonyms.map((item) => item.id) : []"
+                  />
+                </th>
+                <th class="text-left px-3 py-2.5">原词</th>
+                <th class="text-left px-3 py-2.5">同义词</th>
+                <th class="text-left px-3 py-2.5">权重</th>
+                <th class="text-left px-3 py-2.5">双向</th>
+                <th class="text-left px-3 py-2.5">状态</th>
+                <th class="text-right px-3 py-2.5">操作</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="synonyms.length === 0">
-                <td colspan="7" class="px-3 py-6 text-center text-slate-400">暂无同义词数据</td>
+                <td colspan="7" class="px-3 py-8 text-center text-slate-400">暂无同义词数据</td>
               </tr>
-              <tr v-for="item in synonyms" :key="item.id" class="border-t border-slate-100">
-                <td class="px-3 py-2"><input v-model="selectedSynonyms" type="checkbox" :value="item.id" :aria-label="`选择同义词 ${item.term}`" /></td>
-                <td class="px-3 py-2 text-slate-800 break-all">{{ item.term }}</td>
-                <td class="px-3 py-2 text-slate-700 break-all">{{ item.synonym }}</td>
-                <td class="px-3 py-2 text-slate-600">{{ item.weight }}</td>
-                <td class="px-3 py-2 text-slate-600">{{ item.bidirectional ? '是' : '否' }}</td>
-                <td class="px-3 py-2">
+              <tr v-for="item in synonyms" :key="item.id" class="border-t border-slate-100 hover:bg-slate-50/60">
+                <td class="px-3 py-2.5">
+                  <input v-model="selectedSynonyms" type="checkbox" :value="item.id" :aria-label="`选择同义词 ${item.term}`" />
+                </td>
+                <td class="px-3 py-2.5 text-slate-800 font-medium break-all">{{ item.term }}</td>
+                <td class="px-3 py-2.5 text-slate-700 break-all">{{ item.synonym }}</td>
+                <td class="px-3 py-2.5 text-slate-600 tabular-nums">{{ item.weight }}</td>
+                <td class="px-3 py-2.5 text-slate-600">{{ item.bidirectional ? '是' : '否' }}</td>
+                <td class="px-3 py-2.5">
                   <span
                     :class="[
                       'px-2 py-0.5 rounded-full text-xs border',
-                      item.enabled ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-50 text-slate-500 border-slate-200'
+                      item.enabled
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-slate-50 text-slate-500 border-slate-200',
                     ]"
                   >
                     {{ item.enabled ? '启用' : '停用' }}
                   </span>
                 </td>
-                <td class="px-3 py-2">
-                  <div class="flex justify-end gap-1">
-                    <button @click="editSynonym(item)" class="px-2 py-1 text-xs border border-slate-200 rounded hover:bg-slate-50">编辑</button>
-                    <button @click="toggleSynonym(item)" class="px-2 py-1 text-xs border border-slate-200 rounded hover:bg-slate-50">
+                <td class="px-3 py-2.5">
+                  <div class="flex justify-end gap-1.5">
+                    <button type="button" class="px-2.5 py-1 text-xs border border-slate-200 rounded hover:bg-slate-50" @click="editSynonym(item)">编辑</button>
+                    <button type="button" class="px-2.5 py-1 text-xs border border-slate-200 rounded hover:bg-slate-50" @click="toggleSynonym(item)">
                       {{ item.enabled ? '停用' : '启用' }}
                     </button>
-                    <button @click="requestDelete('synonym', item)" class="px-2 py-1 text-xs border border-red-200 text-red-600 rounded hover:bg-red-50">删除</button>
+                    <button type="button" class="px-2.5 py-1 text-xs border border-red-200 text-red-600 rounded hover:bg-red-50" @click="requestDelete('synonym', item)">删除</button>
                   </div>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
+
+        <Pagination
+          v-if="synonymTotal > synonymPageSize"
+          v-model:page="synonymPage"
+          v-model:size="synonymPageSize"
+          :total="synonymTotal"
+          :sizes="[20, 50, 100]"
+          @change="refreshSynonyms"
+        />
       </section>
     </div>
   </div>
-  <Teleport to="body">
-    <div v-if="editDialog" class="upload-overlay" @click.self="closeEditDialog" @keydown.esc="closeEditDialog">
-      <section v-dialog class="upload-dialog max-w-lg" role="dialog" aria-modal="true" aria-label="编辑词条">
-        <div class="panel-heading"><div><h2>编辑{{ editDialog.type === 'lexicon' ? '词条' : '同义词' }}</h2><p>修改后保存即可，发布索引后生效。</p></div><button class="plain-button" @click="closeEditDialog" :disabled="busy" aria-label="关闭">✕</button></div>
-        <form class="p-6 space-y-4" @submit.prevent="submitEdit">
-          <label class="block text-sm text-slate-600">原词<input v-model="editForm.term" class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg" required /></label>
-          <label v-if="editDialog.type === 'synonym'" class="block text-sm text-slate-600">同义词<input v-model="editForm.synonym" class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg" required /></label>
-          <div v-if="editDialog.type === 'lexicon'" class="grid grid-cols-2 gap-3"><label class="text-sm text-slate-600">词频<input v-model="editForm.freq" type="number" min="1" class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg" /></label><label class="text-sm text-slate-600">词性<input v-model="editForm.tag" class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg" /></label></div>
-          <label v-else class="block text-sm text-slate-600">权重<input v-model="editForm.weight" type="number" min="0.01" step="0.01" class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg" /></label>
-          <div class="flex flex-wrap gap-4 text-sm text-slate-600"><label><input v-model="editForm.enabled" type="checkbox" class="mr-2" />启用</label><label v-if="editDialog.type === 'synonym'"><input v-model="editForm.bidirectional" type="checkbox" class="mr-2" />双向</label></div>
-          <div class="dialog-actions"><button type="button" class="secondary-button" @click="closeEditDialog">取消</button><button type="submit" class="primary-button" :disabled="busy">保存</button></div>
-        </form>
-      </section>
-    </div>
-  </Teleport>
-  <Teleport to="body">
-    <div v-if="confirmDialog" class="upload-overlay" @click.self="confirmDialog = null" @keydown.esc="confirmDialog = null">
-      <section v-dialog class="confirm-dialog" role="alertdialog" aria-modal="true" aria-label="确认删除">
-        <h2>{{ confirmDialog.title }}</h2><p>{{ confirmDialog.message }} 此操作无法撤销。</p>
-        <div class="dialog-actions"><button class="secondary-button" @click="confirmDialog = null">取消</button><button class="primary-button danger-button" @click="confirmAction">删除</button></div>
-      </section>
-    </div>
-  </Teleport>
+
+  <BaseModal
+    :show="Boolean(editDialog)"
+    :title="`编辑${editDialog?.type === 'lexicon' ? '词条' : '同义词'}`"
+    :subtitle="editDialog?.type === 'lexicon' ? '修改后保存即可，发布索引后生效。' : '修改后保存即可生效。'"
+    size="sm"
+    :close-disabled="busy"
+    @close="closeEditDialog"
+  >
+    <form id="dict-edit-form" class="p-6 space-y-4" @submit.prevent="submitEdit">
+      <label class="block text-sm text-slate-600">
+        原词
+        <input v-model="editForm.term" class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg" required />
+      </label>
+      <label v-if="editDialog?.type === 'synonym'" class="block text-sm text-slate-600">
+        同义词
+        <input v-model="editForm.synonym" class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg" required />
+      </label>
+      <div v-if="editDialog?.type === 'lexicon'" class="grid grid-cols-2 gap-3">
+        <label class="text-sm text-slate-600">
+          词频
+          <input v-model="editForm.freq" type="number" min="1" class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg" />
+        </label>
+        <label class="text-sm text-slate-600">
+          词性
+          <input v-model="editForm.tag" class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg" />
+        </label>
+      </div>
+      <label v-else class="block text-sm text-slate-600">
+        权重
+        <input v-model="editForm.weight" type="number" min="0.01" step="0.01" class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg" />
+      </label>
+      <div class="flex flex-wrap gap-4 text-sm text-slate-600">
+        <label><input v-model="editForm.enabled" type="checkbox" class="mr-2" />启用</label>
+        <label v-if="editDialog?.type === 'synonym'"><input v-model="editForm.bidirectional" type="checkbox" class="mr-2" />双向</label>
+      </div>
+    </form>
+
+    <template #footer>
+      <div class="dialog-actions">
+        <button type="button" class="secondary-button" :disabled="busy" @click="closeEditDialog">取消</button>
+        <button type="submit" form="dict-edit-form" class="primary-button" :disabled="busy">保存</button>
+      </div>
+    </template>
+  </BaseModal>
 </template>

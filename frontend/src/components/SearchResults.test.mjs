@@ -14,7 +14,7 @@ function subject(results, getFile = async (id) => ({ id })) {
     watch: (_get, handler) => { onResultsChanged = handler },
     api: { getFile },
   }
-  vm.runInNewContext(`${source}\nglobalThis.subject = { typeFilter, filteredResults, openWikiSource, sourceFile, chooseResult };`, sandbox)
+  vm.runInNewContext(`${source}\nglobalThis.subject = { typeFilter, filteredResults, openWikiSource, sourceFile, chooseResult, highlightSegments };`, sandbox)
   return { ...sandbox.subject, reset: () => onResultsChanged() }
 }
 
@@ -48,4 +48,23 @@ test('selecting another result cancels an in-flight source preview', async () =>
   resolve({ id: 4 })
   await pending
   assert.equal(s.sourceFile.value, null)
+})
+
+test('highlightSegments marks matched terms safely without regex injection', () => {
+  const s = subject([])
+  const parts = s.highlightSegments('使用 C++ 与 RAG 检索技术', 'c++ rag')
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(parts)),
+    [
+      { text: '使用 ', hit: false },
+      { text: 'C++', hit: true },
+      { text: ' 与 ', hit: false },
+      { text: 'RAG', hit: true },
+      { text: ' 检索技术', hit: false },
+    ],
+  )
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(s.highlightSegments('原文内容', ''))),
+    [{ text: '原文内容', hit: false }],
+  )
 })

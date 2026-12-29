@@ -31,7 +31,7 @@ function subject() {
       searchImage: async (...args) => { calls.push(['image', ...args]); return [] },
     },
   }
-  vm.runInNewContext(`${source}\nglobalThis.subject = { query, handleSearch, handleSubmit, handleKeydown, imageFile, handlePaste, clearImage, imagePreview, canSubmit };`, sandbox)
+  vm.runInNewContext(`${source}\nglobalThis.subject = { query, handleSearch, handleSubmit, handleKeydown, imageFile, handlePaste, handleImageInputChange, handleDrop, clearImage, imagePreview, canSubmit };`, sandbox)
   return { ...sandbox.subject, calls, events, wiki, revoked, unmount }
 }
 
@@ -151,4 +151,18 @@ test('overlong questions preserve the draft and Unicode uses the server characte
   s.handleSubmit()
   assert.equal(s.events.length, 1)
   assert.equal(s.query.value, '')
+})
+
+test('image picker and drag-and-drop attach image for image search', () => {
+  const s = subject()
+  const picked = { name: 'picked.png', type: 'image/png' }
+  s.handleImageInputChange({ target: { files: [picked] } })
+  assert.equal(s.imageFile.value, picked)
+  assert.equal(s.imagePreview.value, 'blob:picked.png')
+
+  const dropped = { name: 'dropped.jpg', type: 'image/jpeg' }
+  s.handleDrop({ dataTransfer: { files: [{ name: 'doc.pdf', type: 'application/pdf' }, dropped] } })
+  assert.equal(s.imageFile.value, dropped)
+  assert.equal(s.imagePreview.value, 'blob:dropped.jpg')
+  assert.deepEqual(s.revoked, ['blob:picked.png'])
 })

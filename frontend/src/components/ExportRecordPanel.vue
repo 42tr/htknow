@@ -1,11 +1,9 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref } from 'vue'
 import { api } from '../api.js'
+import { confirmDialog, toast } from '../feedback'
 
-const STORAGE_KEY = 'htknow_export_records'
-const MAX_RECORDS = 50
-
-const props = defineProps({
+defineProps({
   records: {
     type: Array,
     default: () => [],
@@ -37,8 +35,14 @@ const formatSize = (num) => {
   return String(num)
 }
 
-const handleClear = () => {
-  if (!confirm('确定要清空所有导出记录吗？')) return
+const handleClear = async () => {
+  const confirmed = await confirmDialog({
+    title: '清空导出记录',
+    message: '确定要清空所有本地导出记录吗？已导出的文件不受影响。',
+    confirmText: '清空',
+    danger: true,
+  })
+  if (!confirmed) return
   emit('clear')
 }
 
@@ -47,43 +51,53 @@ const downloadExport = async (record) => {
   try {
     await api.downloadExport(record.exportId, `${record.exportId}.zip`)
   } catch (error) {
-    alert(error?.message || '下载失败')
+    toast.error(error?.message || '下载失败')
   }
 }
 </script>
 
 <template>
   <div class="mt-8 border border-slate-200 rounded-xl bg-white overflow-hidden">
-    <button
-      @click="expanded = !expanded"
-      class="w-full px-5 py-3 flex items-center justify-between hover:bg-slate-50 transition-colors"
-    >
-      <div class="flex items-center gap-2">
+    <div class="w-full px-5 py-3 flex items-center justify-between hover:bg-slate-50 transition-colors">
+      <button
+        type="button"
+        class="flex flex-1 items-center gap-2 text-left"
+        :aria-expanded="expanded"
+        @click="expanded = !expanded"
+      >
         <svg class="w-5 h-5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
         </svg>
         <span class="font-medium text-slate-700">导出记录</span>
         <span class="text-xs text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">{{ records.length }}</span>
-      </div>
+      </button>
       <div class="flex items-center gap-2">
         <button
           v-if="records.length > 0"
-          @click.stop="handleClear"
+          type="button"
           class="text-xs text-slate-400 hover:text-red-500 px-2 py-1 rounded transition-colors"
+          @click="handleClear"
         >
           清空
         </button>
-        <svg
-          class="w-5 h-5 text-slate-400 transition-transform duration-200"
-          :class="expanded ? 'rotate-180' : ''"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
+        <button
+          type="button"
+          class="p-1 text-slate-400 hover:text-slate-600 rounded"
+          :aria-label="expanded ? '收起导出记录' : '展开导出记录'"
+          @click="expanded = !expanded"
         >
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-        </svg>
+          <svg
+            class="w-5 h-5 transition-transform duration-200"
+            :class="expanded ? 'rotate-180' : ''"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+          </svg>
+        </button>
       </div>
-    </button>
+    </div>
 
     <div v-if="expanded" class="border-t border-slate-100">
       <div v-if="records.length === 0" class="px-5 py-8 text-center text-slate-400 text-sm">
@@ -113,9 +127,11 @@ const downloadExport = async (record) => {
               </div>
             </div>
             <button
-              @click="downloadExport(record)"
+              type="button"
               class="shrink-0 p-1.5 text-slate-400 hover:text-blue-500 hover:bg-blue-50 rounded-lg transition-colors"
               title="下载导出文件"
+              aria-label="下载导出文件"
+              @click="downloadExport(record)"
             >
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14" />

@@ -22,6 +22,10 @@ const props = defineProps({
   maxNodes: {
     type: Number,
     default: 50
+  },
+  fullscreen: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -53,6 +57,12 @@ const lastMouseY = ref(0)
 const searchQuery = ref('')
 const selectedEntityTypes = ref([])
 const selectedRelationTypes = ref([])
+const showFilters = ref(false)
+const showLegend = ref(false)
+const showHelp = ref(false)
+const activeFilterCount = computed(() =>
+  selectedEntityTypes.value.length + selectedRelationTypes.value.length,
+)
 
 // 全部节点和边（未筛选）
 const allNodes = ref([])
@@ -109,14 +119,27 @@ const adjustColorOpacity = (hexColor, opacity) => {
   return `rgba(${r}, ${g}, ${b}, ${opacity})`
 }
 
-// 初始化画布
+// 初始化画布（适配高分屏 DPR）
+let canvasWidth = 0
+let canvasHeight = 0
+let resizeObserver = null
+const getViewportSize = () => ({
+  width: canvasWidth || canvas.value?.width || 800,
+  height: canvasHeight || canvas.value?.height || 600,
+})
+
 const initCanvas = () => {
   if (!canvas.value || !container.value) return
-  
+
   const rect = container.value.getBoundingClientRect()
-  canvas.value.width = rect.width
-  canvas.value.height = rect.height
+  if (!rect.width || !rect.height) return
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  canvasWidth = rect.width
+  canvasHeight = rect.height
+  canvas.value.width = Math.round(rect.width * dpr)
+  canvas.value.height = Math.round(rect.height * dpr)
   ctx = canvas.value.getContext('2d')
+  ctx?.setTransform(dpr, 0, 0, dpr, 0, 0)
 }
 
 // 加载图谱数据
@@ -132,12 +155,13 @@ const EDGE_LIMIT = 400
 const mergeSubgraph = (data, replace = false) => {
   const nodeMap = new Map((replace ? [] : allNodes.value).map(n => [n.id, n]))
   const matched = new Set(replace ? data.matched_ids : [...matchedNodeIds.value, ...data.matched_ids])
+  const { width: viewW, height: viewH } = getViewportSize()
   for (const entity of data.nodes) {
     if (nodeMap.has(entity.id)) continue
     if (nodeMap.size >= NODE_LIMIT) { truncated.value = true; break }
     nodeMap.set(entity.id, {
       id: entity.id, name: entity.name, type: entity.entity_type, entity,
-      x: Math.random() * canvas.value.width, y: Math.random() * canvas.value.height,
+      x: Math.random() * viewW, y: Math.random() * viewH,
       vx: 0, vy: 0, radius: matched.has(entity.id) ? 8 : 6, isMatched: matched.has(entity.id)
     })
   }
@@ -305,8 +329,7 @@ watch(searchQuery, () => {
 // 物理模拟更新
 const updatePhysics = () => {
   if (physicsSteps-- <= 0 && !isDragging.value) return
-  const width = canvas.value.width
-  const height = canvas.value.height
+  const { width, height } = getViewportSize()
   const centerX = width / 2
   const centerY = height / 2
   
@@ -388,14 +411,14 @@ const updatePhysics = () => {
 const render = () => {
   if (!ctx || !canvas.value) return
   
-  const width = canvas.value.width
-  const height = canvas.value.height
+  const { width, height } = getViewportSize()
   
   // 清空画布
   ctx.clearRect(0, 0, width, height)
   
-  // 绘制背景
-  ctx.fillStyle = '#f8fafc'
+  // 绘制背景（适配浅色/深色主题）
+  const isDark = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark'
+  ctx.fillStyle = isDark ? '#0f172a' : '#f8fafc'
   ctx.fillRect(0, 0, width, height)
   
   // 保存当前状态
@@ -712,8 +735,9 @@ const resetView = () => {
 
 // 缩放控制
 const zoomIn = () => {
-  const centerX = canvas.value.width / 2
-  const centerY = canvas.value.height / 2
+  const { width, height } = getViewportSize()
+  const centerX = width / 2
+  const centerY = height / 2
   const worldX = (centerX - offsetX.value) / scale.value
   const worldY = (centerY - offsetY.value) / scale.value
   
@@ -724,8 +748,9 @@ const zoomIn = () => {
 }
 
 const zoomOut = () => {
-  const centerX = canvas.value.width / 2
-  const centerY = canvas.value.height / 2
+  const { width, height } = getViewportSize()
+  const centerX = width / 2
+  const centerY = height / 2
   const worldX = (centerX - offsetX.value) / scale.value
   const worldY = (centerY - offsetY.value) / scale.value
   
@@ -737,6 +762,7 @@ const zoomOut = () => {
 
 const fitToScreen = () => {
   if (nodes.value.length === 0) return
+  const { width, height } = getViewportSize()
   
   // 计算所有节点的边界
   let minX = Infinity, maxX = -Infinity
@@ -754,16 +780,16 @@ const fitToScreen = () => {
   const graphHeight = maxY - minY + padding * 2
   
   // 计算适合的缩放比例
-  const scaleX = canvas.value.width / graphWidth
-  const scaleY = canvas.value.height / graphHeight
+  const scaleX = width / graphWidth
+  const scaleY = height / graphHeight
   const newScale = Math.min(scaleX, scaleY, 2)
   
   // 计算偏移使图居中
   const centerX = (minX + maxX) / 2
   const centerY = (minY + maxY) / 2
   
-  offsetX.value = canvas.value.width / 2 - centerX * newScale
-  offsetY.value = canvas.value.height / 2 - centerY * newScale
+  offsetX.value = width / 2 - centerX * newScale
+  offsetY.value = height / 2 - centerY * newScale
   scale.value = newScale
 }
 
@@ -773,6 +799,10 @@ onMounted(() => {
   animate()
   
   window.addEventListener('resize', handleResize)
+  if (typeof ResizeObserver !== 'undefined' && container.value) {
+    resizeObserver = new ResizeObserver(() => initCanvas())
+    resizeObserver.observe(container.value)
+  }
 })
 
 onBeforeUnmount(() => {
@@ -781,6 +811,7 @@ onBeforeUnmount(() => {
   if (animationFrame) {
     cancelAnimationFrame(animationFrame)
   }
+  resizeObserver?.disconnect()
   window.removeEventListener('resize', handleResize)
 })
 
@@ -818,107 +849,122 @@ const getEntityTypeInfo = (type) => {
 
 <template>
   <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-    <!-- 工具栏 -->
-    <div class="px-4 py-3 border-b border-slate-200 bg-slate-50">
-      <div class="flex items-center justify-between mb-3">
-        <div class="flex items-center gap-3">
-          <h3 class="font-semibold text-slate-800">知识图谱可视化</h3>
-          <span class="text-sm text-slate-500">
-            {{ nodes.length }} / {{ allNodes.length }} 个节点 · {{ edges.length }} / {{ allEdges.length }} 条边
+    <!-- 紧凑工具栏 -->
+    <div class="px-4 py-3 border-b border-slate-200 bg-slate-50 space-y-2.5">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div class="flex items-center gap-2.5 mr-auto">
+          <h3 class="font-semibold text-sm text-slate-800">关系图谱</h3>
+          <span class="text-xs text-slate-500 tabular-nums">
+            {{ nodes.length }}/{{ allNodes.length }} 节点 · {{ edges.length }}/{{ allEdges.length }} 边
           </span>
         </div>
-        <div class="flex items-center gap-2">
-          <button
-            v-if="searchQuery || selectedEntityTypes.length > 0 || selectedRelationTypes.length > 0"
-            @click="clearFilters"
-            class="px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors"
-          >
-            ✕ 清除筛选
-          </button>
-          <button
-            @click="resetView"
-            class="px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors"
-          >
-            重置
-          </button>
-        </div>
-      </div>
-      
-      <!-- 搜索框 -->
-      <div class="mb-3">
         <input
           v-model="searchQuery"
-          type="text"
+          type="search"
           placeholder="搜索实体名称..."
-          class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          aria-label="搜索图谱中的实体"
+          class="w-full sm:w-56 px-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
         />
+        <button
+          type="button"
+          class="secondary-button button-sm"
+          :aria-expanded="showFilters"
+          @click="showFilters = !showFilters"
+        >
+          筛选
+          <span v-if="activeFilterCount" class="px-1.5 py-0.5 text-[11px] rounded-full bg-blue-100 text-blue-700 tabular-nums">
+            {{ activeFilterCount }}
+          </span>
+        </button>
+        <button
+          v-if="searchQuery || activeFilterCount > 0"
+          type="button"
+          class="plain-button text-xs"
+          @click="clearFilters"
+        >
+          清除筛选
+        </button>
+        <button
+          type="button"
+          class="secondary-button button-sm"
+          @click="resetView"
+        >
+          重置
+        </button>
       </div>
-      
-      <!-- 实体类型筛选 -->
-      <div class="mb-3">
-        <div class="text-xs font-semibold text-slate-600 mb-2">实体类型</div>
-        <div class="flex flex-wrap gap-2">
-          <button
-            v-for="entityType in availableEntityTypes"
-            :key="entityType.type"
-            @click="toggleEntityType(entityType.type)"
-            :class="[
-              'px-3 py-1.5 text-sm rounded-lg border transition-colors',
-              selectedEntityTypes.includes(entityType.type)
-                ? 'bg-blue-100 border-blue-300 text-blue-700'
-                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-            ]"
-          >
-            {{ entityType.icon }} {{ entityType.label }} ({{ entityType.count }})
-          </button>
+
+      <!-- 可折叠筛选面板 -->
+      <div v-if="showFilters" class="pt-2 border-t border-slate-200 space-y-2.5">
+        <div>
+          <div class="text-xs font-semibold text-slate-600 mb-1.5">实体类型</div>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="entityType in availableEntityTypes"
+              :key="entityType.type"
+              type="button"
+              :class="[
+                'px-2.5 py-1 text-xs rounded-lg border transition-colors',
+                selectedEntityTypes.includes(entityType.type)
+                  ? 'bg-blue-100 border-blue-300 text-blue-700'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50',
+              ]"
+              @click="toggleEntityType(entityType.type)"
+            >
+              {{ entityType.icon }} {{ entityType.label }} ({{ entityType.count }})
+            </button>
+          </div>
         </div>
-      </div>
-      
-      <!-- 关系类型筛选 -->
-      <div v-if="availableRelationTypes.length > 0">
-        <div class="text-xs font-semibold text-slate-600 mb-2">关系类型</div>
-        <div class="flex flex-wrap gap-2">
-          <button
-            v-for="relationType in availableRelationTypes"
-            :key="relationType.type"
-            @click="toggleRelationType(relationType.type)"
-            :class="[
-              'px-3 py-1.5 text-sm rounded-lg border transition-colors',
-              selectedRelationTypes.includes(relationType.type)
-                ? 'bg-purple-100 border-purple-300 text-purple-700'
-                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-            ]"
-          >
-            {{ relationType.label }} ({{ relationType.count }})
-          </button>
+
+        <div v-if="availableRelationTypes.length > 0">
+          <div class="text-xs font-semibold text-slate-600 mb-1.5">关系类型</div>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="relationType in availableRelationTypes"
+              :key="relationType.type"
+              type="button"
+              :class="[
+                'px-2.5 py-1 text-xs rounded-lg border transition-colors',
+                selectedRelationTypes.includes(relationType.type)
+                  ? 'bg-purple-100 border-purple-300 text-purple-700'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50',
+              ]"
+              @click="toggleRelationType(relationType.type)"
+            >
+              {{ relationType.label }} ({{ relationType.count }})
+            </button>
+          </div>
         </div>
       </div>
     </div>
-    
+
     <p v-if="loadError" class="px-4 py-2 text-sm text-red-600">{{ loadError }}</p>
-    <p v-if="truncated" class="px-4 py-2 text-sm text-slate-500">当前展示部分图谱，最多 200 个节点、400 条关系。可缩小搜索范围后继续浏览。</p>
+    <p v-if="truncated" class="px-4 py-2 text-xs text-slate-500">
+      当前展示部分图谱，最多 200 个节点、400 条关系。可缩小搜索范围后继续浏览。
+    </p>
+
     <!-- 画布容器 -->
-    <div ref="container" class="relative h-[600px]">
+    <div ref="container" class="relative" :class="fullscreen ? 'h-[calc(100vh-220px)] min-h-[520px]' : 'h-[600px]'">
       <canvas
         ref="canvas"
+        class="w-full h-full"
         @mousemove="handleMouseMove"
         @mousedown="handleMouseDown"
         @mouseup="handleMouseUp"
         @wheel="handleWheel"
         @click="handleClick"
-        class="w-full h-full"
       ></canvas>
-      
+
       <!-- 加载状态 -->
-      <div v-if="loading" class="absolute inset-0 flex items-center justify-center bg-white bg-opacity-90">
+      <div v-if="loading" class="absolute inset-0 flex items-center justify-center bg-white/90">
         <div class="text-center">
           <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
-          <p class="mt-2 text-slate-500">加载图谱数据...</p>
+          <p class="mt-2 text-slate-500 text-sm">加载图谱数据...</p>
         </div>
       </div>
-      
+
+      <!-- 边证据卡片 -->
       <div v-if="selectedEdge" class="absolute top-4 right-4 bg-white rounded-lg shadow-lg border border-slate-200 p-4 max-w-sm max-h-80 overflow-auto">
-        <button class="float-right text-slate-400" @click="selectedEdge = null">✕</button>
+        <button type="button" class="float-right text-slate-400 hover:text-slate-600" aria-label="关闭证据卡片" @click="selectedEdge = null">✕</button>
         <p class="text-sm font-semibold pr-5">{{ selectedEdge.source.name }} → {{ selectedEdge.type }} → {{ selectedEdge.target.name }}</p>
         <p v-if="evidenceLoading" class="text-xs text-slate-500 mt-2">加载来源…</p>
         <p v-else-if="!edgeEvidence.length" class="text-xs text-slate-500 mt-2">此关系尚无原文证据；旧图谱需重新构建。</p>
@@ -927,42 +973,68 @@ const getEntityTypeInfo = (type) => {
           <blockquote class="mt-1 border-l-2 pl-2 whitespace-pre-wrap">{{ item.context }}</blockquote>
         </div>
       </div>
+
       <!-- 选中节点信息 -->
       <div
         v-if="selectedNode"
         class="absolute top-4 right-4 bg-white rounded-lg shadow-lg border border-slate-200 p-4 max-w-xs"
       >
-        <div class="flex items-start justify-between mb-2">
-          <div class="flex items-center gap-2">
-            <span class="text-2xl">{{ getEntityTypeInfo(selectedNode.type).icon }}</span>
-            <div>
-              <h4 class="font-semibold text-slate-800">{{ selectedNode.name }}</h4>
+        <div class="flex items-start justify-between gap-3 mb-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center text-xs font-semibold shrink-0">
+              {{ getEntityTypeInfo(selectedNode.type).icon }}
+            </span>
+            <div class="min-w-0">
+              <h4 class="font-semibold text-sm text-slate-800 truncate">{{ selectedNode.name }}</h4>
               <p class="text-xs text-slate-500">{{ getEntityTypeInfo(selectedNode.type).label }}</p>
             </div>
           </div>
           <button
-            @click="selectedNode = null"
+            type="button"
             class="text-slate-400 hover:text-slate-600"
+            aria-label="关闭节点详情"
+            @click="selectedNode = null"
           >
             ✕
           </button>
         </div>
-        <div class="text-xs text-slate-600 space-y-1">
+        <div class="text-xs text-slate-600 space-y-1 tabular-nums">
           <p><strong>ID:</strong> {{ selectedNode.id }}</p>
-          <p v-if="selectedNode.entity.file_id"><strong>文件ID:</strong> {{ selectedNode.entity.file_id }}</p>
+          <p v-if="selectedNode.entity.file_id"><strong>文件 ID:</strong> {{ selectedNode.entity.file_id }}</p>
         </div>
       </div>
-      
-      <!-- 图例 -->
-      <div class="absolute bottom-4 left-4 bg-white rounded-lg shadow-lg border border-slate-200 p-3 max-h-96 overflow-y-auto">
-        <h4 class="text-xs font-semibold text-slate-700 mb-2">图例</h4>
 
-        <!-- 节点状态 -->
+      <!-- 折叠式左下角图例与帮助胶囊 -->
+      <div class="graph-hud-bar">
+        <button
+          type="button"
+          class="graph-hud-btn"
+          :class="{ active: showLegend }"
+          @click="showLegend = !showLegend; showHelp = false"
+        >
+          图例
+        </button>
+        <button
+          type="button"
+          class="graph-hud-btn"
+          :class="{ active: showHelp }"
+          @click="showHelp = !showHelp; showLegend = false"
+        >
+          操作提示
+        </button>
+      </div>
+
+      <!-- 图例弹层 -->
+      <div v-if="showLegend" class="graph-popover">
+        <div class="flex items-center justify-between mb-2">
+          <h4 class="text-xs font-semibold text-slate-700">图例</h4>
+          <button type="button" class="text-xs text-slate-400 hover:text-slate-600" @click="showLegend = false">✕</button>
+        </div>
         <div class="mb-3">
           <div class="text-xs font-medium text-slate-600 mb-1.5">节点状态</div>
           <div class="space-y-1.5 text-xs">
             <div class="flex items-center gap-2">
-              <div class="w-4 h-4 rounded-full bg-blue-500 border-2 border-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.5)]"></div>
+              <div class="w-3.5 h-3.5 rounded-full bg-blue-500 border-2 border-amber-400"></div>
               <span class="text-slate-600">搜索匹配</span>
             </div>
             <div class="flex items-center gap-2">
@@ -971,113 +1043,84 @@ const getEntityTypeInfo = (type) => {
             </div>
           </div>
         </div>
-
-        <!-- 实体类型 -->
         <div class="mb-3">
           <div class="text-xs font-medium text-slate-600 mb-1.5">实体类型</div>
-          <div class="space-y-1.5 text-xs">
-            <div class="flex items-center gap-2">
-              <div class="w-3 h-3 rounded-full bg-cyan-500"></div>
-              <span class="text-slate-600">技术</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="w-3 h-3 rounded-full bg-yellow-500"></div>
-              <span class="text-slate-600">概念</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="w-3 h-3 rounded-full bg-blue-500"></div>
-              <span class="text-slate-600">人物</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="w-3 h-3 rounded-full bg-purple-500"></div>
-              <span class="text-slate-600">组织</span>
-            </div>
+          <div class="grid grid-cols-2 gap-1.5 text-xs">
+            <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-cyan-500"></span><span class="text-slate-600">技术</span></div>
+            <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-yellow-500"></span><span class="text-slate-600">概念</span></div>
+            <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-blue-500"></span><span class="text-slate-600">人物</span></div>
+            <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-purple-500"></span><span class="text-slate-600">组织</span></div>
           </div>
         </div>
-        
-        <!-- 关系类型 -->
         <div>
           <div class="text-xs font-medium text-slate-600 mb-1.5">关系类型</div>
-          <div class="space-y-1.5 text-xs">
-            <div class="flex items-center gap-2">
-              <div class="w-4 h-0.5 bg-blue-300"></div>
-              <span class="text-slate-600">共现</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="w-4 h-0.5 bg-purple-300"></div>
-              <span class="text-slate-600">是/分类</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="w-4 h-0.5 bg-green-300"></div>
-              <span class="text-slate-600">部分</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="w-4 h-0.5 bg-cyan-300"></div>
-              <span class="text-slate-600">相关</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="w-4 h-0.5 bg-yellow-300"></div>
-              <span class="text-slate-600">使用</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="w-4 h-0.5 bg-pink-300"></div>
-              <span class="text-slate-600">任职</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="w-4 h-0.5 bg-orange-300"></div>
-              <span class="text-slate-600">管理</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <div class="w-4 h-0.5 bg-slate-300"></div>
-              <span class="text-slate-600">其他</span>
-            </div>
+          <div class="grid grid-cols-2 gap-1.5 text-xs">
+            <div class="flex items-center gap-1.5"><span class="w-3.5 h-0.5 bg-blue-300"></span><span class="text-slate-600">共现</span></div>
+            <div class="flex items-center gap-1.5"><span class="w-3.5 h-0.5 bg-purple-300"></span><span class="text-slate-600">分类</span></div>
+            <div class="flex items-center gap-1.5"><span class="w-3.5 h-0.5 bg-green-300"></span><span class="text-slate-600">部分</span></div>
+            <div class="flex items-center gap-1.5"><span class="w-3.5 h-0.5 bg-cyan-300"></span><span class="text-slate-600">相关</span></div>
+            <div class="flex items-center gap-1.5"><span class="w-3.5 h-0.5 bg-yellow-300"></span><span class="text-slate-600">使用</span></div>
+            <div class="flex items-center gap-1.5"><span class="w-3.5 h-0.5 bg-pink-300"></span><span class="text-slate-600">任职</span></div>
+            <div class="flex items-center gap-1.5"><span class="w-3.5 h-0.5 bg-orange-300"></span><span class="text-slate-600">管理</span></div>
+            <div class="flex items-center gap-1.5"><span class="w-3.5 h-0.5 bg-slate-300"></span><span class="text-slate-600">其他</span></div>
           </div>
         </div>
       </div>
-      
+
+      <!-- 操作提示弹层 -->
+      <div v-if="showHelp" class="graph-popover">
+        <div class="flex items-center justify-between mb-2">
+          <h4 class="text-xs font-semibold text-slate-700">操作提示</h4>
+          <button type="button" class="text-xs text-slate-400 hover:text-slate-600" @click="showHelp = false">✕</button>
+        </div>
+        <div class="space-y-1.5 text-xs text-slate-600">
+          <div><strong>点击节点</strong>：展开关联实体</div>
+          <div><strong>点击关系文字</strong>：查看原文证据</div>
+          <div><strong>拖拽节点</strong>：按住并拖动</div>
+          <div><strong>平移视图</strong>：Shift + 拖动 或 中键拖动</div>
+          <div><strong>缩放视图</strong>：鼠标滚轮</div>
+        </div>
+      </div>
+
       <!-- 缩放控制 -->
-      <div class="absolute bottom-4 right-4 bg-white rounded-lg shadow-lg border border-slate-200 p-2 flex flex-col gap-2">
+      <div class="absolute bottom-4 right-4 bg-white rounded-lg shadow-lg border border-slate-200 p-1.5 flex flex-col gap-1">
         <button
-          @click="zoomIn"
-          class="w-10 h-10 flex items-center justify-center text-lg hover:bg-slate-100 rounded transition-colors"
+          type="button"
+          class="w-8 h-8 flex items-center justify-center text-base hover:bg-slate-100 rounded transition-colors"
           title="放大 (滚轮向上)"
+          aria-label="放大"
+          @click="zoomIn"
         >
           +
         </button>
-        <div class="text-xs text-center text-slate-500 px-2">
+        <div class="text-[11px] text-center text-slate-500 tabular-nums">
           {{ Math.round(scale * 100) }}%
         </div>
         <button
-          @click="zoomOut"
-          class="w-10 h-10 flex items-center justify-center text-lg hover:bg-slate-100 rounded transition-colors"
+          type="button"
+          class="w-8 h-8 flex items-center justify-center text-base hover:bg-slate-100 rounded transition-colors"
           title="缩小 (滚轮向下)"
+          aria-label="缩小"
+          @click="zoomOut"
         >
           −
         </button>
-        <div class="border-t border-slate-200 my-1"></div>
+        <div class="border-t border-slate-200 my-0.5"></div>
         <button
-          @click="fitToScreen"
-          class="w-10 h-10 flex items-center justify-center text-sm hover:bg-slate-100 rounded transition-colors"
+          type="button"
+          class="w-8 h-8 flex items-center justify-center text-sm hover:bg-slate-100 rounded transition-colors"
           title="适应屏幕"
+          aria-label="适应屏幕"
+          @click="fitToScreen"
         >
           ⊡
         </button>
       </div>
-      
-      <!-- 操作提示 -->
-      <div class="absolute top-4 left-4 bg-white/90 rounded-lg shadow border border-slate-200 px-3 py-2 text-xs text-slate-600">
-        <div><strong>点击节点</strong>: 展开关联实体</div>
-        <div><strong>点击关系文字</strong>: 查看原文证据</div>
-        <div><strong>拖拽节点</strong>: 点击并拖动</div>
-        <div><strong>平移视图</strong>: Shift + 拖动 或 中键拖动</div>
-        <div><strong>缩放</strong>: 滚轮滚动</div>
-      </div>
-      
-      <!-- 提示 -->
+
+      <!-- 空状态 -->
       <div v-if="!loading && nodes.length === 0" class="absolute inset-0 flex items-center justify-center">
         <div class="text-center text-slate-400">
-          <span class="text-xl block mb-2 font-semibold">GRAPH</span>
-          <p>暂无图谱数据</p>
+          <p class="text-base font-medium text-slate-600">暂无图谱数据</p>
           <p class="text-sm mt-1">启用图谱构建并成功处理文档后，可在此查看</p>
         </div>
       </div>

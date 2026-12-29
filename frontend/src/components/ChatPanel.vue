@@ -3,6 +3,7 @@ import { ref, nextTick, onBeforeUnmount } from 'vue'
 import { Marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { api } from '../api'
+import { vDialog } from '../dialog'
 import { conversationHistory, citationExtension } from '../chatStream.js'
 import FileDetail from './FileDetail.vue'
 import WikiBrowser from './WikiBrowser.vue'
@@ -11,8 +12,18 @@ const emit = defineEmits(['busy'])
 const turns = ref([])
 const busy = ref(false)
 const stage = ref('')
+const copiedIndex = ref(-1)
 const scrollBox = ref(null)
 const followAnswer = () => {
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const remaining = document.documentElement.scrollHeight - window.scrollY - window.innerHeight
+    if (remaining <= 160) {
+      nextTick(() => {
+        window.scrollTo({ top: document.documentElement.scrollHeight })
+      })
+    }
+    return
+  }
   const box = scrollBox.value
   if (!box || box.scrollHeight - box.scrollTop - box.clientHeight > 100) return
   nextTick(() => { if (box.offsetParent) box.scrollTop = box.scrollHeight })
@@ -38,6 +49,7 @@ const clear = () => {
   selectedSlice.value = null
   sourceError.value = ''
   stage.value = ''
+  copiedIndex.value = -1
   sourceRequest++
   notice.value = ''
 }
@@ -46,6 +58,16 @@ const render = (turn) => {
   // 禁用用户/模型提供的原始 HTML，只有渲染器生成的引用按钮可以带 data-citation。
   markdown.use({ renderer: { html: () => '' } })
   return DOMPurify.sanitize(markdown.parse(turn.answer), { ADD_ATTR: ['data-citation'], FORBID_TAGS: ['img'] })
+}
+const copyAnswer = async (turn, index) => {
+  if (!turn?.answer) return
+  try {
+    await navigator.clipboard?.writeText(turn.answer)
+    copiedIndex.value = index
+    setTimeout(() => {
+      if (copiedIndex.value === index) copiedIndex.value = -1
+    }, 2000)
+  } catch {}
 }
 const ask = async ({ question, kbId }) => {
   if (busy.value || !question.trim()) return
@@ -57,7 +79,13 @@ const ask = async ({ question, kbId }) => {
   const messages = conversationHistory(turns.value, scope)
   const turn = { question: question.trim(), answer: '', sources: [], scope, complete: false, error: '', stopped: false, truncated: false }
   turns.value.push(turn)
-  nextTick(() => { if (scrollBox.value) scrollBox.value.scrollTop = scrollBox.value.scrollHeight })
+  nextTick(() => {
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
+    } else if (scrollBox.value) {
+      scrollBox.value.scrollTop = scrollBox.value.scrollHeight
+    }
+  })
   const index = turns.value.length - 1
   const run = ++generation
   controller = new AbortController()
@@ -130,52 +158,111 @@ defineExpose({ ask })
 
 <template>
   <section class="chat-panel mx-auto max-w-4xl" aria-label="知识库对话">
-    <div v-if="turns.length" class="flex justify-between items-center py-4">
+    <div v-if="turns.length" class="flex justify-between items-center py-2">
       <span class="text-xs text-slate-400">对话仅保留在当前页面，刷新后清空</span>
-      <button class="plain-button" @click="clear">新对话</button>
+      <button type="button" class="plain-button text-xs" @click="clear">新对话</button>
     </div>
-    <p v-if="notice" class="text-sm text-slate-500">{{ notice }}</p>
+    <p v-if="notice" class="text-sm text-slate-500 mb-2">{{ notice }}</p>
     <div ref="scrollBox" class="chat-messages">
-    <article v-for="(turn, index) in turns" :key="index" class="chat-turn">
-      <div class="chat-question">{{ turn.question }}</div>
-      <div class="chat-answer" :aria-busy="busy && index === turns.length - 1" @click="handleAnswerClick($event, turn)" v-html="render(turn)"></div>
-      <p v-if="busy && index === turns.length - 1" role="status" class="text-sm text-slate-500 py-2">{{ stage }}</p>
-      <p v-if="turn.error" role="alert" class="text-red-600 text-sm py-2">{{ turn.error }}</p>
-      <p v-if="turn.stopped" class="text-slate-500 text-sm py-2">已停止生成，以上回答可能不完整。</p>
-      <p v-if="turn.truncated" class="text-amber-700 text-sm py-2">回答达到长度上限，请缩小问题范围后重试。</p>
-      <details v-if="turn.sources.length" class="chat-sources">
-        <summary>本轮参考资料 · {{ turn.sources.length }} 条（点击回答中的编号可查看出处）</summary>
-        <button v-for="source in turn.sources" :key="source.id" class="chat-source" @click="openSource(source)">
-          <span>[{{ source.id }}] {{ source.result.wiki ? 'Wiki · ' : '原文 · ' }}{{ source.result.wiki?.page.title || source.result.file?.filename || '资料' }}</span>
-          <small>{{ source.result.content.slice(0, 180) }}</small>
-        </button>
-      </details>
-      <button v-if="!busy && index === turns.length - 1" class="secondary-button mt-3" @click="retry(turn)">重新生成</button>
-    </article>
+      <article v-for="(turn, index) in turns" :key="index" class="chat-turn">
+        <div class="chat-question">{{ turn.question }}</div>
+        <div class="chat-answer-shell">
+          <div class="chat-answer" :aria-busy="busy && index === turns.length - 1" @click="handleAnswerClick($event, turn)" v-html="render(turn)"></div>
+          <div v-if="busy && index === turns.length - 1" role="status" class="chat-stage-pill">
+            <span class="chat-stage-dot" aria-hidden="true"></span>
+            <span>{{ stage }}</span>
+          </div>
+          <p v-if="turn.error" role="alert" class="text-red-600 text-sm py-2">{{ turn.error }}</p>
+          <p v-if="turn.stopped" class="text-slate-500 text-sm py-2">已停止生成，以上回答可能不完整。</p>
+          <p v-if="turn.truncated" class="text-amber-700 text-sm py-2">回答达到长度上限，请缩小问题范围后重试。</p>
+          <details v-if="turn.sources.length" class="chat-sources">
+            <summary>参考资料 · {{ turn.sources.length }} 条（点击回答中的编号查看原文）</summary>
+            <div class="chat-sources-list">
+              <button v-for="source in turn.sources" :key="source.id" type="button" class="chat-source" @click="openSource(source)">
+                <div class="chat-source-head">
+                  <span class="chat-source-index">[{{ source.id }}]</span>
+                  <span class="chat-source-tag" :class="source.result.wiki ? 'is-wiki' : 'is-doc'">
+                    {{ source.result.wiki ? 'Wiki' : '原文' }}
+                  </span>
+                  <span class="chat-source-title">{{ source.result.wiki?.page.title || source.result.file?.filename || '资料' }}</span>
+                </div>
+                <small>{{ source.result.content.slice(0, 180) }}</small>
+              </button>
+            </div>
+          </details>
+          <div v-if="!busy || index !== turns.length - 1" class="chat-turn-actions">
+            <button
+              v-if="turn.answer"
+              type="button"
+              class="plain-button text-xs"
+              @click="copyAnswer(turn, index)"
+            >
+              {{ copiedIndex === index ? '已复制 ✓' : '复制回答' }}
+            </button>
+            <button
+              v-if="!busy && index === turns.length - 1"
+              type="button"
+              class="plain-button text-xs"
+              @click="retry(turn)"
+            >
+              重新生成
+            </button>
+          </div>
+        </div>
+      </article>
     </div>
-    <button v-if="busy" class="secondary-button mt-3" @click="stop">停止生成</button>
-    <p v-if="sourceError" role="alert" class="text-red-600 text-sm">{{ sourceError }}</p>
+    <div v-if="busy" class="flex justify-center mt-3">
+      <button type="button" class="secondary-button button-sm" @click="stop">停止生成</button>
+    </div>
+    <p v-if="sourceError" role="alert" class="text-red-600 text-sm mt-2">{{ sourceError }}</p>
     <WikiBrowser v-if="selectedWiki" :kb-id="selectedWiki.wiki.page.kb_id" :initial-slug="selectedWiki.wiki.page.slug" @locate-file="openWikiFile" @close="selectedWiki = null" />
-    <FileDetail v-if="selectedFile" :file="selectedFile" :slice-id="selectedSlice" @close="selectedFile = null" />
+    <Teleport to="body">
+      <div
+        v-if="selectedFile"
+        v-dialog
+        role="dialog"
+        aria-modal="true"
+        aria-label="引用原文详情"
+        class="detail-overlay"
+        @click.self="selectedFile = null"
+        @keydown.esc="selectedFile = null"
+      >
+        <FileDetail :file="selectedFile" :slice-id="selectedSlice" @close="selectedFile = null" />
+      </div>
+    </Teleport>
   </section>
 </template>
 
 <style scoped>
-.chat-messages { max-height: 65vh; overflow-y: auto; scrollbar-gutter: stable; padding-right: .5rem; }
-.chat-turn { padding: 1.25rem 0; border-bottom: 1px solid var(--color-border); }
-.chat-question { margin: 0 0 1.25rem auto; padding: .8rem 1rem; border-radius: 1rem; background: var(--color-bg-sidebar); max-width: 85%; width: fit-content; white-space: pre-wrap; overflow-wrap: anywhere; }
-.chat-answer { line-height: 1.85; color: #334155; overflow-wrap: anywhere; }
+.chat-messages { display: flex; flex-direction: column; padding-bottom: 1rem; }
+.chat-turn { padding: 1.25rem 0; border-bottom: 1px solid var(--color-border-light); }
+.chat-turn:last-child { border-bottom: 0; }
+.chat-question { margin: 0 0 1rem auto; padding: .75rem 1.05rem; border-radius: 1rem 1rem .25rem 1rem; background: var(--color-primary-light); color: var(--color-text-heading); max-width: 82%; width: fit-content; white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 500; }
+.chat-answer-shell { background: var(--color-surface); border: 1px solid var(--color-border-light); border-radius: 1rem; padding: 1rem 1.25rem; }
+.chat-answer { line-height: 1.85; color: var(--color-text); overflow-wrap: anywhere; }
 .chat-answer :deep(p) { margin: .6rem 0; }
-.chat-answer :deep(h1), .chat-answer :deep(h2), .chat-answer :deep(h3) { font-weight: 650; margin: 1rem 0 .5rem; }
+.chat-answer :deep(p:first-child) { margin-top: 0; }
+.chat-answer :deep(h1), .chat-answer :deep(h2), .chat-answer :deep(h3) { font-weight: 650; margin: 1rem 0 .5rem; color: var(--color-text-heading); }
 .chat-answer :deep(ul), .chat-answer :deep(ol) { padding-left: 1.5rem; list-style: revert; }
 .chat-answer :deep(pre) { overflow: auto; background: var(--color-bg-sidebar); padding: 1rem; border-radius: .5rem; }
 .chat-answer :deep(table) { display: block; overflow-x: auto; border-collapse: collapse; }
 .chat-answer :deep(td), .chat-answer :deep(th) { border: 1px solid var(--color-border); padding: .4rem .7rem; }
-.chat-answer :deep(.chat-citation) { color: var(--color-primary); background: var(--color-primary-bg); padding: 0 .25rem; border-radius: .25rem; cursor: pointer; font-size: .8rem; vertical-align: super; }
-.chat-sources { margin-top: 1rem; font-size: .8rem; color: var(--color-text-secondary); }
-.chat-sources summary { cursor: pointer; }
-.chat-source { display: block; width: 100%; text-align: left; padding: .7rem; margin-top: .5rem; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: .5rem; }
-.chat-source span, .chat-source small { display: block; }
-.chat-source span { color: #334155; font-weight: 600; }
-.chat-source small { margin-top: .3rem; }
+.chat-answer :deep(.chat-citation) { color: var(--color-primary); background: var(--color-primary-bg); padding: 0 .3rem; margin: 0 .08rem; border-radius: .3rem; cursor: pointer; font-size: .75rem; font-weight: 600; vertical-align: super; }
+.chat-answer :deep(.chat-citation:hover) { background: var(--color-primary-light); }
+.chat-stage-pill { display: inline-flex; align-items: center; gap: .5rem; margin-top: .5rem; padding: .35rem .75rem; border-radius: 999px; background: var(--color-primary-bg); color: var(--color-primary); font-size: .78rem; font-weight: 500; }
+.chat-stage-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--color-primary); animation: chatPulse 1.2s ease-in-out infinite; }
+@keyframes chatPulse { 0%, 100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.15); } }
+.chat-sources { margin-top: .9rem; font-size: .8rem; color: var(--color-text-secondary); }
+.chat-sources summary { cursor: pointer; user-select: none; }
+.chat-sources-list { display: grid; gap: .5rem; margin-top: .5rem; }
+.chat-source { display: block; width: 100%; text-align: left; padding: .65rem .8rem; background: var(--color-surface-subtle); border: 1px solid var(--color-border); border-radius: .6rem; }
+.chat-source:hover { border-color: var(--color-primary); background: var(--color-primary-bg); }
+.chat-source-head { display: flex; align-items: center; gap: .45rem; }
+.chat-source-index { color: var(--color-primary); font-weight: 700; font-size: .78rem; flex: none; }
+.chat-source-tag { padding: 1px 6px; border-radius: 999px; font-size: .7rem; font-weight: 600; flex: none; }
+.chat-source-tag.is-wiki { background: var(--color-primary-light); color: var(--color-primary); }
+.chat-source-tag.is-doc { background: var(--color-chip-bg); color: var(--color-text-secondary); }
+.chat-source-title { color: var(--color-text-heading); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-source small { display: block; margin-top: .35rem; color: var(--color-text-muted); line-height: 1.5; }
+.chat-turn-actions { display: flex; align-items: center; gap: .25rem; margin-top: .65rem; padding-top: .5rem; border-top: 1px solid var(--color-border-light); }
 </style>

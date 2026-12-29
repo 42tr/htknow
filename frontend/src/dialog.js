@@ -1,6 +1,35 @@
+// Modal focus trap, body scroll lock, stacking order, and accessible <details> menu helper.
+let openDialogs = 0
+let savedBodyOverflow = ''
+let modalStackZ = 60
+
+export function nextModalZIndex() {
+  modalStackZ += 2
+  return modalStackZ
+}
+
+function lockScroll() {
+  if (typeof document === 'undefined') return
+  if (openDialogs === 0) {
+    savedBodyOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+  }
+  openDialogs += 1
+}
+
+function unlockScroll() {
+  if (typeof document === 'undefined') return
+  openDialogs = Math.max(0, openDialogs - 1)
+  if (openDialogs === 0) {
+    document.body.style.overflow = savedBodyOverflow
+    modalStackZ = 60
+  }
+}
+
 // Keep keyboard focus within a modal and restore it when the modal closes.
 export const vDialog = {
   mounted(el) {
+    lockScroll()
     const previous = document.activeElement
     const controls = () =>
       [
@@ -32,10 +61,71 @@ export const vDialog = {
     el._dialogCleanup = () => {
       cancelAnimationFrame(frame)
       el.removeEventListener('keydown', handleKey)
+      unlockScroll()
       if (previous?.isConnected) previous.focus()
     }
   },
   unmounted(el) {
     el._dialogCleanup?.()
+  },
+}
+
+// Make native <details> dropdown menus auto-close on outside click, Escape, or when another menu opens.
+const openMenus = new Set()
+
+function handleDocumentPointerDown(event) {
+  for (const menu of [...openMenus]) {
+    if (!menu.isConnected || !menu.open) {
+      openMenus.delete(menu)
+      continue
+    }
+    if (!menu.contains(event.target)) {
+      menu.open = false
+      openMenus.delete(menu)
+    }
+  }
+}
+
+function handleDocumentKeydown(event) {
+  if (event.key !== 'Escape' || openMenus.size === 0) return
+  for (const menu of [...openMenus]) {
+    menu.open = false
+    menu.querySelector('summary')?.focus()
+    openMenus.delete(menu)
+  }
+}
+
+let menuListenersBound = false
+function ensureMenuListeners() {
+  if (menuListenersBound || typeof document === 'undefined') return
+  menuListenersBound = true
+  document.addEventListener('pointerdown', handleDocumentPointerDown, true)
+  document.addEventListener('keydown', handleDocumentKeydown)
+}
+
+export const vMenu = {
+  mounted(el) {
+    ensureMenuListeners()
+    const onToggle = () => {
+      if (el.open) {
+        for (const other of [...openMenus]) {
+          if (other !== el) {
+            other.open = false
+            openMenus.delete(other)
+          }
+        }
+        openMenus.add(el)
+      } else {
+        openMenus.delete(el)
+      }
+    }
+    el.addEventListener('toggle', onToggle)
+    el._menuCleanup = () => {
+      el.removeEventListener('toggle', onToggle)
+      openMenus.delete(el)
+    }
+  },
+  unmounted(el) {
+    el._menuCleanup?.()
   },
 }

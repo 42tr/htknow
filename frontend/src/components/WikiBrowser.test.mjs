@@ -19,11 +19,11 @@ function subject() {
     onMounted() {},
     onBeforeUnmount() {},
   }
-  vm.runInNewContext(`${source}\nglobalThis.subject = { rewriteWikiLinks };`, sandbox)
+  vm.runInNewContext(`${source}\nglobalThis.subject = { rewriteWikiLinks, extractHeadings };`, sandbox)
   return sandbox.subject
 }
 
-const { rewriteWikiLinks } = subject()
+const { rewriteWikiLinks, extractHeadings } = subject()
 
 test('rewrites labelled wiki links into internal anchors', () => {
   assert.equal(
@@ -51,6 +51,26 @@ test('leaves tilde fences alone too', () => {
 
 test('drops empty link targets instead of emitting broken anchors', () => {
   assert.equal(rewriteWikiLinks('空的 [[ | 名字]]'), '空的 名字')
+})
+
+test('extractHeadings collects h1-h3 outside fenced code blocks and cleans wiki link markup', () => {
+  const md = [
+    '# 概述',
+    '## [[concept/rag|检索增强]] 架构',
+    '```md',
+    '# 代码块内的假标题',
+    '```',
+    '### 实现细节',
+    '#### 四级标题不收录',
+  ].join('\n')
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(extractHeadings(md))),
+    [
+      { index: 0, level: 1, text: '概述' },
+      { index: 1, level: 2, text: '检索增强 架构' },
+      { index: 2, level: 3, text: '实现细节' },
+    ],
+  )
 })
 
 test('search deep link opens the requested page without falling back to the index', async () => {

@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>PDF Highlight Viewer</title>
+    <title>PDF 原文高亮预览</title>
     <style>
       * {
         margin: 0;
@@ -45,21 +45,44 @@
   </head>
   <body>
     <div id="pdf-container">
-      <div class="loading">Loading PDF...</div>
+      <div class="loading">正在加载 PDF…</div>
     </div>
 
     <script>
       (function () {
+        const readIdentity = (key, fallback) => {
+          try {
+            const val = window.localStorage?.getItem(key);
+            if (val) return val;
+          } catch (_) {}
+          return fallback;
+        };
+
+        const encodeUserName = (name) => {
+          try {
+            const bytes = new TextEncoder().encode(name);
+            let binary = "";
+            bytes.forEach((b) => { binary += String.fromCharCode(b); });
+            return `b64:${btoa(binary)}`;
+          } catch (_) {
+            return name;
+          }
+        };
+
         const HEADERS = {
-          "x-user-id": "user1",
-          "x-user-name": "42tr",
-          "x-role": "admin",
+          "x-user-id": readIdentity("htknow.userId", "user1"),
+          "x-user-name": encodeUserName(readIdentity("htknow.userName", "42tr")),
+          "x-role": readIdentity("htknow.role", "admin"),
         };
 
         const container = document.getElementById("pdf-container");
 
         const showError = (msg) => {
-          container.innerHTML = `<div class="error">${msg}</div>`;
+          container.textContent = "";
+          const el = document.createElement("div");
+          el.className = "error";
+          el.textContent = msg;
+          container.appendChild(el);
         };
 
         const params = new URLSearchParams(window.location.search);

@@ -1,8 +1,17 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, computed, nextTick, watch } from 'vue'
 import { api } from '../api'
+import { vDialog, vMenu } from '../dialog'
+import { confirmDialog, toast } from '../feedback'
+import { ensureSliceTypes, setCurrentKb } from '../store'
 import KnowledgeDirectory from './KnowledgeDirectory.vue'
 import FileCard from './FileCard.vue'
+import FileDetail from './FileDetail.vue'
+import FileSlices from './FileSlices.vue'
+import FileTagsModal from './FileTagsModal.vue'
+import FileSliceSettingsModal from './FileSliceSettingsModal.vue'
+import ArchiveViewer from './ArchiveViewer.vue'
+import KnowledgeBaseSelector from './KnowledgeBaseSelector.vue'
 import CreateKnowledgeBase from './CreateKnowledgeBase.vue'
 import FileStatusSummary from './FileStatusSummary.vue'
 import KnowledgeBaseExportModal from './KnowledgeBaseExportModal.vue'
@@ -10,21 +19,24 @@ import KbPermissionModal from './KbPermissionModal.vue'
 import ResourceIcon from './ResourceIcon.vue'
 import KnowledgeGraph from './KnowledgeGraph.vue'
 import WikiBrowser from './WikiBrowser.vue'
-import { setCurrentKb } from '../store'
 
-const emit = defineEmits(['upload'])
+const props = defineProps({
+  initialKbId: {
+    type: Number,
+    default: null,
+  },
+})
+
+const emit = defineEmits(['upload', 'kb-change'])
 const directoryVersion = ref(0)
 const showStats = ref(false)
-// Reactive state for the current view
-const currentKb = ref(null) // The KB we are currently inside, null for root
+const currentKb = ref(null)
 const childrenKbs = ref([])
 const files = ref([])
 const breadcrumbs = ref([])
 const loading = ref(true)
 const error = ref('')
-const reparseLoading = ref(false)
 const reparseFailedLoading = ref(false)
-const currentKbReparseLoading = ref(false)
 const childKbReparseLoading = ref({})
 const createKnowledgeBase = ref(null)
 const createParentId = ref(null)
@@ -34,6 +46,35 @@ const locatedFileId = ref(null)
 const listSentinel = ref(null)
 const loadingMore = ref(false)
 let listObserver = null
+
+// Multi-select batch actions for files
+const selectedFileIds = ref([])
+const batchBusy = ref(false)
+const batchMoveOpen = ref(false)
+
+const allVisibleSelected = computed(
+  () => files.value.length > 0 && selectedFileIds.value.length === files.value.length,
+)
+
+const toggleFileSelection = (fileId) => {
+  const index = selectedFileIds.value.indexOf(fileId)
+  if (index === -1) selectedFileIds.value.push(fileId)
+  else selectedFileIds.value.splice(index, 1)
+}
+
+const toggleSelectAllFiles = (checked) => {
+  selectedFileIds.value = checked ? files.value.map((f) => f.id) : []
+}
+
+// Single-instance file modals lifted from FileCard rows
+const activeFileDetail = ref(null)
+const activeFileSlices = ref(null)
+const activeFileTags = ref(null)
+const activeFileSettings = ref(null)
+const activeFileMove = ref(null)
+const activeFileGraph = ref(null)
+const activeFileArchive = ref(null)
+const movingFile = ref(false)
 
 // Pagination / filter state for KB file list
 const currentPage = ref(1)
@@ -85,7 +126,6 @@ const openKbGraph = (kb) => {
 // Wiki dialog state
 const wikiScope = ref(null)
 
-// 后端返回权限时按权限判断；未返回（例如根视图）时沿用前端默认的管理员身份。
 const canEditKb = (kb) => {
   const permission = kb?.current_user_permission
   if (!permission) return true
@@ -95,7 +135,7 @@ const canEditKb = (kb) => {
 const openWorkspaceWiki = () => {
   const kb = currentKb.value
   if (!kb?.id) {
-    alert('请先进入一个知识库再查看 Wiki')
+    toast.info('请先进入一个知识库再查看 Wiki')
     return
   }
   wikiScope.value = {
@@ -153,11 +193,13 @@ const addExportRecord = (result) => {
     exportRecords.value = exportRecords.value.slice(0, 50)
   }
   saveExportRecords()
+  toast.success('知识库导出完成，可在下方导出记录下载')
 }
 
 const clearExportRecords = () => {
   exportRecords.value = []
   localStorage.removeItem(EXPORT_RECORDS_KEY)
+  toast.info('已清空导出记录')
 }
 
 const createEmptyStats = () => ({
@@ -175,6 +217,18 @@ const stats = ref(createEmptyStats())
 const statsLoading = ref(true)
 const statsError = ref('')
 
+const statusSegments = computed(() => {
+  const total = stats.value.total || 0
+  if (!total) return []
+  return [
+    { key: 'completed', cls: 'status-seg-completed', pct: (stats.value.completed / total) * 100 },
+    { key: 'processing', cls: 'status-seg-processing', pct: (stats.value.processing / total) * 100 },
+    { key: 'pending', cls: 'status-seg-pending', pct: (stats.value.pending / total) * 100 },
+    { key: 'failed', cls: 'status-seg-failed', pct: (stats.value.failed / total) * 100 },
+    { key: 'skipped', cls: 'status-seg-skipped', pct: (stats.value.skipped / total) * 100 },
+  ].filter((seg) => seg.pct > 0)
+})
+
 const statsSubtitle = computed(() => {
   if (currentKb.value && currentKb.value.id !== null) {
     return `覆盖 ${currentKb.value.name} 及其子知识库`
@@ -182,18 +236,14 @@ const statsSubtitle = computed(() => {
   return '覆盖所有知识库（含待归类文件）'
 })
 
-const getCurrentKbId = () => {
-  return currentKb.value?.id ?? null
-}
+const getCurrentKbId = () => currentKb.value?.id ?? null
 
 const fetchStats = async (kbId) => {
   statsLoading.value = true
   statsError.value = ''
   try {
     const params = {}
-    if (kbId === null || kbId === undefined) {
-      // 全局统计，后台默认包含待归类文件
-    } else {
+    if (kbId !== null && kbId !== undefined) {
       params.kbId = kbId
       params.includeDescendants = true
     }
@@ -205,17 +255,17 @@ const fetchStats = async (kbId) => {
   }
 }
 
-const loadKbContent = async (kbId) => {
+const loadKbContent = async (kbId, { emitRoute = true } = {}) => {
   const request = ++navigationRequest
   const targetId = kbId ?? null
   currentPage.value = 1
   kbCurrentPage.value = 1
+  selectedFileIds.value = []
   loading.value = true
   error.value = ''
   try {
     let newCurrentKb
     if (targetId === null) {
-      // Root view: fetch top-level KBs and unassigned files
       const [kbData, unassignedFiles] = await Promise.all([
         api.getKnowledgeBases(null, {
           page: kbCurrentPage.value,
@@ -234,7 +284,6 @@ const loadKbContent = async (kbId) => {
       newCurrentKb = { id: null, name: '所有知识库', kb_type: null }
       breadcrumbs.value = []
     } else {
-      // Inside a specific KB
       const [data, kbData, filesData] = await Promise.all([
         api.getKnowledgeBase(targetId),
         api.getKnowledgeBases(targetId, {
@@ -270,7 +319,8 @@ const loadKbContent = async (kbId) => {
     }
     priorityDrafts.value = nextPriorityDrafts
     currentKb.value = newCurrentKb
-    setCurrentKb(newCurrentKb) // Update global store
+    setCurrentKb(newCurrentKb)
+    if (emitRoute) emit('kb-change', targetId)
     await fetchStats(targetId)
   } catch (e) {
     if (request === navigationRequest) error.value = e.message
@@ -329,14 +379,24 @@ const loadMoreContent = async () => {
 }
 
 // --- Navigation ---
-const navigateToKb = (kbId) => {
+const navigateToKb = (kbId, options) => {
   filtering.value = false
   currentPage.value = 1
   kbCurrentPage.value = 1
   fileFilterName.value = ''
   fileFilterTag.value = ''
-  return loadKbContent(kbId)
+  return loadKbContent(kbId, options)
 }
+
+watch(
+  () => props.initialKbId,
+  (nextId) => {
+    const currentId = getCurrentKbId()
+    if (nextId !== currentId) {
+      navigateToKb(nextId ?? null, { emitRoute: false })
+    }
+  },
+)
 
 const openUnassigned = async () => {
   await navigateToKb(null)
@@ -349,7 +409,7 @@ const openUnassigned = async () => {
 const applyFileFilters = () => {
   filtering.value = Boolean(fileFilterName.value || fileFilterTag.value)
   currentPage.value = 1
-  loadKbContent(getCurrentKbId())
+  loadKbContent(getCurrentKbId(), { emitRoute: false })
 }
 
 const handleLocateFile = async (file) => {
@@ -371,7 +431,7 @@ const handleLocateFile = async (file) => {
 
   const target = document.getElementById(`file-card-${file.id}`)
   if (!target) {
-    alert('文件所在知识库已打开，但未找到该文件，文件可能已被移动或删除')
+    toast.warning('文件所在知识库已打开，但未找到该文件，可能已被移动或删除')
     return
   }
 
@@ -383,9 +443,13 @@ const handleLocateFile = async (file) => {
 }
 
 // --- Event Handlers ---
+const closeKbMenu = (event) => {
+  event?.currentTarget?.closest('details')?.removeAttribute('open')
+}
+
 const handleKbCreated = () => {
   directoryVersion.value++
-  loadKbContent(getCurrentKbId())
+  loadKbContent(getCurrentKbId(), { emitRoute: false })
 }
 
 const openCreateKnowledgeBase = async (kb) => {
@@ -394,56 +458,157 @@ const openCreateKnowledgeBase = async (kb) => {
   createKnowledgeBase.value?.open()
 }
 
-const handleDeleteKb = async (e, kbId) => {
+const handleDeleteKb = async (e, kb) => {
   e.stopPropagation()
-  if (!confirm('确定要删除这个知识库及其所有内容吗？此操作不可逆！')) return
+  closeKbMenu(e)
+  const confirmed = await confirmDialog({
+    title: '删除知识库',
+    message: `确定要删除知识库「${kb.name}」及其所有内容吗？此操作不可逆。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!confirmed) return
 
   try {
-    await api.deleteKnowledgeBase(kbId)
+    await api.deleteKnowledgeBase(kb.id)
+    toast.success(`已删除知识库「${kb.name}」`)
     directoryVersion.value++
-    await loadKbContent(getCurrentKbId()) // Refresh current view
-  } catch (e) {
-    alert('删除失败：' + e.message)
+    await loadKbContent(getCurrentKbId(), { emitRoute: false })
+  } catch (err) {
+    toast.error('删除失败：' + err.message)
   }
 }
 
 const handleFileAction = () => {
-  loadKbContent(getCurrentKbId())
+  loadKbContent(getCurrentKbId(), { emitRoute: false })
 }
 
-const handleTogglePublic = async (e, kbId, currentPublic) => {
-  e.stopPropagation()
-  const newPublic = !currentPublic
-  if (!confirm(`确定要将知识库设置为${newPublic ? '公开' : '私有'}吗？`)) return
+const handleBatchDeleteFiles = async () => {
+  const ids = [...selectedFileIds.value]
+  if (!ids.length || batchBusy.value) return
+  const confirmed = await confirmDialog({
+    title: '批量删除文件',
+    message: `确定要删除选中的 ${ids.length} 个文件吗？此操作不可撤销。`,
+    confirmText: '批量删除',
+    danger: true,
+  })
+  if (!confirmed) return
 
+  batchBusy.value = true
   try {
-    await api.updateKnowledgeBase(kbId, { is_public: newPublic })
-    await loadKbContent(getCurrentKbId())
-  } catch (e) {
-    alert('更新失败：' + e.message)
+    const result = await api.batchDeleteFiles(ids)
+    const deletedCount = result?.deleted?.length ?? result?.deleted_count ?? ids.length
+    const failedCount = result?.failed?.length ?? 0
+    toast.success(
+      failedCount > 0
+        ? `已删除 ${deletedCount} 个文件，${failedCount} 个失败`
+        : `已删除 ${deletedCount} 个文件`,
+    )
+    selectedFileIds.value = []
+    await loadKbContent(getCurrentKbId(), { emitRoute: false })
+  } catch (err) {
+    toast.error('批量删除失败：' + (err?.message || '未知错误'))
+  } finally {
+    batchBusy.value = false
   }
 }
 
-const handleReparse = async () => {
-  if (!confirm('确定要重新解析所有知识库及待归类文件吗？')) return
+const handleBatchMoveToKb = async (targetKb) => {
+  const ids = [...selectedFileIds.value]
+  if (!ids.length || batchBusy.value) return
+  const targetKbId = targetKb?.id ?? null
+  const targetName = targetKb?.name || '未分配知识库'
+  const movable = files.value.filter(
+    (f) => ids.includes(f.id) && f.status !== 2 && (f.kb_id ?? null) !== targetKbId,
+  )
+  if (!movable.length) {
+    toast.info('所选文件均已在目标知识库中或正在处理中')
+    return
+  }
 
-  reparseLoading.value = true
+  const confirmed = await confirmDialog({
+    title: '批量移动文件',
+    message: `确定要将 ${movable.length} 个文件移动到「${targetName}」吗？移动后会重新进入解析流程。`,
+    confirmText: '确认移动',
+  })
+  if (!confirmed) return
+
+  batchBusy.value = true
   try {
-    const result = await api.reparseKnowledgeBases()
-    const count = result?.file_count ?? 0
-    alert(`已提交重新解析任务，共 ${count} 个文件`)
-    await loadKbContent(getCurrentKbId())
-  } catch (e) {
-    alert('重新解析失败：' + e.message)
+    const outcomes = await Promise.allSettled(
+      movable.map((f) => api.moveFile(f.id, targetKbId)),
+    )
+    const failed = outcomes.filter((r) => r.status === 'rejected').length
+    const succeeded = movable.length - failed
+    toast.success(
+      failed > 0
+        ? `已移动 ${succeeded} 个文件，${failed} 个失败`
+        : `已将 ${succeeded} 个文件移至「${targetName}」`,
+    )
+    selectedFileIds.value = []
+    await loadKbContent(getCurrentKbId(), { emitRoute: false })
+  } catch (err) {
+    toast.error('批量移动失败：' + (err?.message || '未知错误'))
   } finally {
-    reparseLoading.value = false
+    batchBusy.value = false
+  }
+}
+
+const handleMoveFileToKb = async (targetKb) => {
+  const file = activeFileMove.value
+  if (!file || movingFile.value) return
+  const targetKbId = targetKb?.id ?? null
+  const currentKbId = file.kb_id ?? null
+  if (targetKbId === currentKbId) {
+    toast.info('文件已在当前知识库中')
+    return
+  }
+
+  const targetName = targetKb?.name || '未分配知识库'
+  const confirmed = await confirmDialog({
+    title: '移动文件',
+    message: `确定要将「${file.filename}」移动到「${targetName}」吗？移动后会重新进入解析流程。`,
+    confirmText: '移动',
+  })
+  if (!confirmed) return
+
+  movingFile.value = true
+  try {
+    await api.moveFile(file.id, targetKbId)
+    toast.success(`已移动至「${targetName}」`)
+    activeFileMove.value = null
+    handleFileAction()
+  } catch (err) {
+    toast.error('移动失败：' + err.message)
+  } finally {
+    movingFile.value = false
+  }
+}
+
+const handleTogglePublic = async (e, kb) => {
+  e.stopPropagation()
+  closeKbMenu(e)
+  const newPublic = !kb.is_public
+  const confirmed = await confirmDialog({
+    title: '修改知识库可见性',
+    message: `确定要将知识库「${kb.name}」设置为${newPublic ? '公开' : '私有'}吗？`,
+    confirmText: '确认',
+  })
+  if (!confirmed) return
+
+  try {
+    await api.updateKnowledgeBase(kb.id, { is_public: newPublic })
+    toast.success(`已将「${kb.name}」设为${newPublic ? '公开' : '私有'}`)
+    await loadKbContent(getCurrentKbId(), { emitRoute: false })
+  } catch (err) {
+    toast.error('更新失败：' + err.message)
   }
 }
 
 const handleReparseFailedFiles = async () => {
   const failedCount = stats.value?.failed ?? 0
   if (failedCount <= 0) {
-    alert('当前范围内没有处理失败的文件')
+    toast.info('当前范围内没有处理失败的文件')
     return
   }
 
@@ -452,7 +617,12 @@ const handleReparseFailedFiles = async () => {
     ? '所有知识库及待归类文件中的失败文件'
     : `「${currentKb.value.name || '当前知识库'}」及其子知识库中的失败文件`
 
-  if (!confirm(`确定要重试${scopeLabel}吗？原文解析成功的文件只重试 Wiki。`)) return
+  const confirmed = await confirmDialog({
+    title: '重试失败文件',
+    message: `确定要重试${scopeLabel}吗？原文解析成功的文件只重试 Wiki。`,
+    confirmText: '开始重试',
+  })
+  if (!confirmed) return
 
   reparseFailedLoading.value = true
   try {
@@ -463,63 +633,45 @@ const handleReparseFailedFiles = async () => {
           includeDescendants: true,
         })
     const count = result?.file_count ?? 0
-    alert(
+    toast.success(
       count > 0
         ? `已提交 ${count} 个失败文件重试`
         : '当前范围内没有可重试的失败文件',
     )
-    await loadKbContent(getCurrentKbId())
-  } catch (e) {
-    alert('重试失败文件失败：' + e.message)
+    await loadKbContent(getCurrentKbId(), { emitRoute: false })
+  } catch (err) {
+    toast.error('重试失败文件失败：' + err.message)
   } finally {
     reparseFailedLoading.value = false
   }
 }
 
-const submitKbReparse = async (kbId, kbName) => {
-  const result = await api.reparseKnowledgeBase(kbId)
-  const kbCount = result?.kb_count ?? 0
-  const fileCount = result?.file_count ?? 0
-  alert(
-    `已提交「${kbName}」重新解析任务（含子知识库），覆盖 ${kbCount} 个知识库、${fileCount} 个文件`,
-  )
-}
-
-const handleReparseCurrentKb = async () => {
-  if (!currentKb.value || currentKb.value.id === null) return
-  if (currentKb.value.kb_type === 'storage') {
-    alert('存储型知识库不参与解析')
-    return
-  }
-  const kbName = currentKb.value.name || '当前知识库'
-  if (!confirm(`确定要重新解析「${kbName}」及其子知识库吗？`)) return
-
-  currentKbReparseLoading.value = true
-  try {
-    await submitKbReparse(currentKb.value.id, kbName)
-    await loadKbContent(getCurrentKbId())
-  } catch (e) {
-    alert('重新解析失败：' + e.message)
-  } finally {
-    currentKbReparseLoading.value = false
-  }
-}
-
 const handleReparseChildKb = async (e, kb) => {
   e?.stopPropagation?.()
+  closeKbMenu(e)
   if (!kb || kb.kb_type === 'storage') {
-    alert('存储型知识库不参与解析')
+    toast.info('存储型知识库不参与解析')
     return
   }
   if (childKbReparseLoading.value[kb.id]) return
-  if (!confirm(`确定要重新解析「${kb.name}」及其子知识库吗？`)) return
+  const confirmed = await confirmDialog({
+    title: '重新解析知识库',
+    message: `确定要重新解析「${kb.name}」及其子知识库吗？`,
+    confirmText: '重新解析',
+  })
+  if (!confirmed) return
 
   childKbReparseLoading.value[kb.id] = true
   try {
-    await submitKbReparse(kb.id, kb.name)
-    await loadKbContent(getCurrentKbId())
-  } catch (e) {
-    alert('重新解析失败：' + e.message)
+    const result = await api.reparseKnowledgeBase(kb.id)
+    const kbCount = result?.kb_count ?? 0
+    const fileCount = result?.file_count ?? 0
+    toast.success(
+      `已提交「${kb.name}」重新解析（覆盖 ${kbCount} 个知识库、${fileCount} 个文件）`,
+    )
+    await loadKbContent(getCurrentKbId(), { emitRoute: false })
+  } catch (err) {
+    toast.error('重新解析失败：' + err.message)
   } finally {
     childKbReparseLoading.value[kb.id] = false
   }
@@ -532,19 +684,21 @@ const handleSaveParsePriority = async (e, kb) => {
   const raw = priorityDrafts.value[kb.id]
   const value = Number(raw)
   if (!Number.isInteger(value) || value < 0 || value > 100) {
-    alert('解析优先级必须是 0 到 100 的整数')
+    toast.warning('解析优先级必须是 0 到 100 的整数')
+    priorityDrafts.value[kb.id] = Number.isInteger(kb.parse_priority)
+      ? kb.parse_priority
+      : 50
     return
   }
-  if (value === kb.parse_priority) {
-    return
-  }
+  if (value === kb.parse_priority) return
 
   prioritySaving.value[kb.id] = true
   try {
     await api.updateKnowledgeBase(kb.id, { parse_priority: value })
     kb.parse_priority = value
+    toast.success(`已更新「${kb.name}」解析优先级为 ${value}`)
   } catch (err) {
-    alert('保存优先级失败：' + (err?.message || '未知错误'))
+    toast.error('保存优先级失败：' + (err?.message || '未知错误'))
     priorityDrafts.value[kb.id] = Number.isInteger(kb.parse_priority)
       ? kb.parse_priority
       : 50
@@ -553,12 +707,11 @@ const handleSaveParsePriority = async (e, kb) => {
   }
 }
 
-// Expose refresh method to parent component
 defineExpose({
-  refresh: () => loadKbContent(getCurrentKbId()),
+  refresh: () => loadKbContent(getCurrentKbId(), { emitRoute: false }),
 })
 
-// Initial load
+// Initial load & status polling
 let statusTimer = null
 let refreshingStatus = false
 const refreshProcessingStatus = async () => {
@@ -570,21 +723,30 @@ const refreshProcessingStatus = async () => {
   refreshingStatus = true
   try {
     const pages = Array.from({ length: pageCount }, (_, i) => {
-      const params = { page: i + 1, size: pageSize.value,
-        filename: fileFilterName.value || undefined, tag: fileFilterTag.value || undefined }
-      return kbId === null ? api.getFiles(null, null, params) : api.getKnowledgeBaseFiles(kbId, params)
+      const params = {
+        page: i + 1,
+        size: pageSize.value,
+        filename: fileFilterName.value || undefined,
+        tag: fileFilterTag.value || undefined,
+      }
+      return kbId === null
+        ? api.getFiles(null, null, params)
+        : api.getKnowledgeBaseFiles(kbId, params)
     })
     const [nextStats, ...results] = await Promise.all([
-      api.getFileStats(kbId === null ? {} : { kbId, includeDescendants: true }), ...pages,
+      api.getFileStats(kbId === null ? {} : { kbId, includeDescendants: true }),
+      ...pages,
     ])
     if (request !== navigationRequest || pageCount !== currentPage.value) return
-    const updates = new Map(results.flatMap((result) => result.items || []).map((file) => [file.id, file]))
+    const updates = new Map(
+      results.flatMap((result) => result.items || []).map((file) => [file.id, file]),
+    )
     for (const file of files.value) {
       if (updates.has(file.id)) Object.assign(file, updates.get(file.id))
     }
     stats.value = nextStats
   } catch {
-    // 临时网络错误留给下一轮重试，保留当前列表。
+    // 临时网络错误留给下一轮重试
   } finally {
     refreshingStatus = false
   }
@@ -592,7 +754,8 @@ const refreshProcessingStatus = async () => {
 
 onMounted(async () => {
   statusTimer = window.setInterval(refreshProcessingStatus, 5000)
-  await loadKbContent(null)
+  ensureSliceTypes().catch(() => {})
+  await loadKbContent(props.initialKbId ?? null, { emitRoute: false })
   loadExportRecords()
   listObserver = new IntersectionObserver(
     (entries) => {
@@ -619,11 +782,8 @@ onBeforeUnmount(() => {
   <div class="library-layout">
     <aside class="directory-panel">
       <div class="directory-heading">资料目录</div>
-      <div
-        class="directory-root-row"
-        :class="{ active: currentKb?.id == null }"
-      >
-        <button class="directory-root" @click="navigateToKb(null)">
+      <div class="directory-root-row" :class="{ active: currentKb?.id == null }">
+        <button type="button" class="directory-root" @click="navigateToKb(null)">
           <ResourceIcon type="library" class="directory-root-icon" />
           <span>全部知识库</span>
         </button>
@@ -656,7 +816,8 @@ onBeforeUnmount(() => {
         @reparse="(kb) => handleReparseChildKb(null, kb)"
         @graph="openKbGraph"
         @wiki="openKbWiki"
-      /><button class="directory-root" @click="openUnassigned">
+      />
+      <button type="button" class="directory-root" @click="openUnassigned">
         待归类文件
       </button>
       <CreateKnowledgeBase
@@ -666,39 +827,83 @@ onBeforeUnmount(() => {
         @created="handleKbCreated"
       />
     </aside>
-    <div class="knowledge-workspace space-y-6">
+
+    <div class="knowledge-workspace space-y-5">
       <div class="workspace-toolbar">
         <div class="workspace-toolbar-summary">
-          <h2>{{ currentKb?.name || '所有知识库' }}</h2>
-          <p>{{ totalKbs }} 个子知识库 · {{ totalFiles }} 个文件</p>
+          <nav
+            v-if="currentKb?.id != null"
+            class="kb-breadcrumbs"
+            aria-label="知识库路径"
+          >
+            <button type="button" @click="navigateToKb(null)">全部知识库</button>
+            <template v-for="crumb in breadcrumbs" :key="crumb.id">
+              <span class="kb-crumb-sep" aria-hidden="true">/</span>
+              <button type="button" @click="navigateToKb(crumb.id)">
+                {{ crumb.name }}
+              </button>
+            </template>
+            <span class="kb-crumb-sep" aria-hidden="true">/</span>
+            <span class="kb-crumb-current" aria-current="page">{{ currentKb.name }}</span>
+          </nav>
+          <h1 class="text-xl font-semibold text-slate-800 m-0">
+            {{ currentKb?.name || '全部知识库' }}
+          </h1>
+          <p class="tabular-nums">
+            {{ totalKbs }} 个子知识库 · {{ totalFiles }} 个文件
+            <template v-if="currentKb?.description"> · {{ currentKb.description }}</template>
+          </p>
         </div>
-        <div class="workspace-toolbar-actions">
+        <div class="workspace-toolbar-actions flex-wrap">
           <button
-            v-if="currentKb"
+            v-if="currentKb?.id"
+            type="button"
             class="secondary-button"
             @click="openWorkspaceWiki"
           >
             知识库 Wiki
           </button>
-          <button class="secondary-button" @click="openWorkspaceGraph">
+          <button type="button" class="secondary-button" @click="openWorkspaceGraph">
             知识图谱
           </button>
-          <button class="primary-button" @click="emit('upload')">
+          <button
+            type="button"
+            class="secondary-button"
+            @click="openCreateKnowledgeBase(currentKb?.id ? currentKb : null)"
+          >
+            ＋ 新建知识库
+          </button>
+          <button type="button" class="primary-button" @click="emit('upload')">
             ＋ 上传文件
           </button>
         </div>
       </div>
-      <button
-        class="status-strip"
-        :aria-expanded="showStats"
-        @click="showStats = !showStats"
-      >
-        <span>文件状态</span><span>已完成 {{ stats.completed }}</span
-        ><span>处理中 {{ stats.processing }}</span
-        ><span :class="{ 'text-red-600': stats.failed }"
-          >失败 {{ stats.failed }}</span
-        ><span>{{ showStats ? '收起 −' : '详情 ＋' }}</span>
-      </button>
+
+      <!-- Status strip with stacked progress bar -->
+      <div class="status-strip-wrap">
+        <button
+          type="button"
+          class="status-strip tabular-nums"
+          :aria-expanded="showStats"
+          @click="showStats = !showStats"
+        >
+          <span>文件状态</span>
+          <span>已完成 {{ stats.completed }}</span>
+          <span>处理中 {{ stats.processing }}</span>
+          <span v-if="stats.pending">待处理 {{ stats.pending }}</span>
+          <span :class="{ 'text-red-600 font-medium': stats.failed }">失败 {{ stats.failed }}</span>
+          <span>{{ showStats ? '收起 −' : '详情 ＋' }}</span>
+        </button>
+        <div v-if="statusSegments.length" class="status-progress-bar" aria-hidden="true">
+          <span
+            v-for="seg in statusSegments"
+            :key="seg.key"
+            :class="seg.cls"
+            :style="{ width: `${seg.pct}%` }"
+          ></span>
+        </div>
+      </div>
+
       <FileStatusSummary
         v-if="showStats"
         class="workspace-status"
@@ -715,12 +920,18 @@ onBeforeUnmount(() => {
         @locate-file="handleLocateFile"
       />
 
-      <!-- Loading -->
-      <div
-        v-if="loading"
-        class="rounded-xl border border-slate-200 bg-white py-16 text-center text-sm text-slate-500"
-      >
-        <p>加载中...</p>
+      <!-- Loading Skeleton -->
+      <div v-if="loading" class="space-y-3" role="status" aria-label="正在加载知识库内容">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div v-for="i in 3" :key="`kb-sk-${i}`" class="skeleton-card space-y-2.5">
+            <div class="skeleton-line w-1/2"></div>
+            <div class="skeleton-line w-5/6"></div>
+            <div class="skeleton-line w-1/3"></div>
+          </div>
+        </div>
+        <div class="skeleton-card space-y-3">
+          <div v-for="i in 4" :key="`file-sk-${i}`" class="skeleton-line w-full h-5"></div>
+        </div>
       </div>
 
       <!-- Error -->
@@ -728,41 +939,49 @@ onBeforeUnmount(() => {
         v-else-if="error"
         class="rounded-xl border border-red-200 bg-red-50 py-16 text-center text-red-600"
       >
-        <p>错误: {{ error }}</p>
-        <button @click="loadKbContent(getCurrentKbId())">重试</button>
+        <p class="mb-3">错误: {{ error }}</p>
+        <button type="button" class="secondary-button" @click="loadKbContent(getCurrentKbId(), { emitRoute: false })">
+          重试
+        </button>
       </div>
 
       <!-- Empty State -->
       <div
         v-else-if="childrenKbs.length === 0 && files.length === 0 && !filtering"
-        class="rounded-xl border border-dashed border-slate-300 py-16 text-center"
+        class="rounded-xl border border-dashed border-slate-300 bg-white py-16 text-center"
       >
         <div
-          class="w-12 h-12 bg-slate-100 rounded-xl flex items-center justify-center mx-auto mb-4"
+          class="w-12 h-12 bg-slate-100 text-slate-400 rounded-xl flex items-center justify-center mx-auto mb-4"
         >
-          <span class="text-xs font-semibold tracking-wide">EMPTY</span>
+          <ResourceIcon type="folder" class="w-6 h-6" />
         </div>
-        <p class="text-slate-500">这里还没有资料</p>
-        <button class="primary-button mt-4" @click="emit('upload')">
-          上传第一份文件
-        </button>
+        <p class="text-slate-600 font-medium">这里还没有资料</p>
+        <p class="text-xs text-slate-400 mt-1">
+          可先新建知识库分类整理，或直接上传第一份文件。
+        </p>
+        <div class="mt-5 flex items-center justify-center gap-3">
+          <button
+            type="button"
+            class="secondary-button"
+            @click="openCreateKnowledgeBase(currentKb?.id ? currentKb : null)"
+          >
+            ＋ 新建知识库
+          </button>
+          <button type="button" class="primary-button" @click="emit('upload')">
+            上传第一份文件
+          </button>
+        </div>
       </div>
 
       <!-- Grid for KBs and Files -->
-      <div
-        v-else
-        class="resource-stream overflow-hidden border-y border-slate-200 bg-white"
-      >
+      <div v-else class="resource-stream overflow-hidden border-y border-slate-200 bg-white">
         <!-- Child KBs -->
-        <section
-          v-if="childrenKbs.length > 0"
-          class="border-b border-slate-200"
-        >
+        <section v-if="childrenKbs.length > 0" class="border-b border-slate-200">
           <div class="section-heading px-4 py-3 lg:px-5">
             <div>
-              <h3 class="text-base font-semibold text-slate-800">知识库</h3>
-              <p class="mt-1 text-xs text-slate-500">
-                共 {{ totalKbs }} 个，点击进入下一级
+              <h2 class="text-base font-semibold text-slate-800">子知识库</h2>
+              <p class="mt-0.5 text-xs text-slate-500 tabular-nums">
+                共 {{ totalKbs }} 个，点击卡片进入
               </p>
             </div>
           </div>
@@ -770,212 +989,164 @@ onBeforeUnmount(() => {
             <div
               v-for="kb in childrenKbs"
               :key="`kb-${kb.id}`"
+              role="button"
+              tabindex="0"
+              :aria-label="`进入知识库 ${kb.name}`"
+              class="kb-row kb-card group flex flex-col justify-between gap-3 px-4 py-4 transition-all border border-transparent hover:border-slate-200 cursor-pointer lg:px-5"
               @click="navigateToKb(kb.id)"
-              class="kb-row kb-card group grid cursor-pointer gap-4 px-4 py-4 transition-all border border-transparent hover:border-slate-200 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:px-5"
+              @keydown.enter="navigateToKb(kb.id)"
+              @keydown.space.prevent="navigateToKb(kb.id)"
             >
               <div class="min-w-0">
-                <div class="min-w-0">
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <ResourceIcon
-                      type="folder"
-                      class="kb-resource-icon"
-                    />
-                    <h3
-                      class="max-w-full truncate text-sm font-semibold text-slate-800"
-                    >
+                <div class="flex items-start justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <ResourceIcon type="folder" class="kb-resource-icon" />
+                    <h3 class="max-w-full truncate text-sm font-semibold text-slate-800">
                       {{ kb.name }}
                     </h3>
                     <span
                       v-if="kb.kb_type === 'storage'"
-                      class="px-2 py-0.5 text-xs rounded-full border border-amber-200 bg-amber-50 text-amber-600"
+                      class="px-1.5 py-0.5 text-[11px] rounded-full border border-amber-200 bg-amber-50 text-amber-600"
                     >
                       存储型
                     </span>
                   </div>
-                  <p class="mt-1 line-clamp-1 text-sm text-slate-500">
-                    {{ kb.description || '暂无描述' }}
-                  </p>
-                  <div
-                    class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400"
-                  >
-                    <span>{{ kb.children_kb_count || 0 }} 个子知识库</span>
-                    <span>{{ kb.file_count || 0 }} 个文件</span>
+
+                  <!-- Compact actions: Wiki, Graph, Overflow menu -->
+                  <div class="flex items-center gap-0.5 shrink-0" @click.stop @keydown.stop>
+                    <button
+                      v-if="kb.kb_type !== 'storage'"
+                      type="button"
+                      class="p-1.5 text-slate-400 hover:text-purple-500 hover:bg-purple-50 rounded-md transition-all"
+                      title="知识图谱"
+                      aria-label="打开知识图谱"
+                      @click="openKbGraph(kb)"
+                    >
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <circle cx="12" cy="12" r="3" />
+                        <circle cx="4" cy="8" r="2" />
+                        <circle cx="20" cy="8" r="2" />
+                        <circle cx="4" cy="16" r="2" />
+                        <circle cx="20" cy="16" r="2" />
+                        <line x1="6" y1="8" x2="9" y2="10" />
+                        <line x1="18" y1="8" x2="15" y2="10" />
+                        <line x1="6" y1="16" x2="9" y2="14" />
+                        <line x1="18" y1="16" x2="15" y2="14" />
+                      </svg>
+                    </button>
+                    <button
+                      v-if="kb.kb_type !== 'storage'"
+                      type="button"
+                      class="p-1.5 text-slate-400 hover:text-blue-500 hover:bg-blue-50 rounded-md transition-all"
+                      title="知识库 Wiki"
+                      aria-label="打开知识库 Wiki"
+                      @click="openKbWiki(kb)"
+                    >
+                      <svg
+                        class="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        viewBox="0 0 24 24"
+                      >
+                        <path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v14H7.5A2.5 2.5 0 0 0 5 19.5z" />
+                        <path d="M5 19.5A2.5 2.5 0 0 1 7.5 17H19v4H7.5A2.5 2.5 0 0 1 5 19.5z" />
+                        <path d="M9 7.5h6M9 11h4" />
+                      </svg>
+                    </button>
+                    <details
+                      v-if="
+                        kb.current_user_permission === 'admin' ||
+                        kb.current_user_permission === 'editor'
+                      "
+                      v-menu
+                      class="kb-card-menu"
+                    >
+                      <summary :aria-label="`${kb.name} 更多管理操作`" title="更多操作">•••</summary>
+                      <div class="kb-card-menu-items" role="menu">
+                        <button
+                          v-if="kb.current_user_permission === 'admin'"
+                          type="button"
+                          role="menuitem"
+                          @click="(e) => handleTogglePublic(e, kb)"
+                        >
+                          <span>{{ kb.is_public ? '设为私有' : '设为公开' }}</span>
+                        </button>
+                        <button
+                          v-if="kb.current_user_permission === 'admin'"
+                          type="button"
+                          role="menuitem"
+                          @click="
+                            (e) => {
+                              closeKbMenu(e)
+                              openPermissionModal(kb)
+                            }
+                          "
+                        >
+                          <span>权限管理</span>
+                        </button>
+                        <div v-if="kb.kb_type !== 'storage'" class="kb-priority-row">
+                          <span>解析优先级</span>
+                          <input
+                            v-model.number="priorityDrafts[kb.id]"
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="1"
+                            aria-label="解析优先级"
+                            :disabled="prioritySaving[kb.id]"
+                            @change="(e) => handleSaveParsePriority(e, kb)"
+                          />
+                        </div>
+                        <button
+                          v-if="kb.kb_type !== 'storage'"
+                          type="button"
+                          role="menuitem"
+                          :disabled="childKbReparseLoading[kb.id]"
+                          @click="(e) => handleReparseChildKb(e, kb)"
+                        >
+                          <span>{{ childKbReparseLoading[kb.id] ? '重新解析中...' : '重新解析' }}</span>
+                        </button>
+                        <button
+                          v-if="kb.current_user_permission === 'admin'"
+                          type="button"
+                          role="menuitem"
+                          class="danger-item"
+                          @click="(e) => handleDeleteKb(e, kb)"
+                        >
+                          <span>删除知识库</span>
+                        </button>
+                      </div>
+                    </details>
                   </div>
                 </div>
+
+                <p class="mt-1.5 line-clamp-1 text-xs text-slate-500">
+                  {{ kb.description || '暂无描述' }}
+                </p>
               </div>
 
-              <div
-                class="flex flex-wrap items-center justify-between gap-2 lg:flex-nowrap lg:justify-end"
-              >
-                <div class="flex items-center gap-0.5">
-                  <button
-                    v-if="kb.kb_type !== 'storage'"
-                    type="button"
-                    @click="
-                      (e) => {
-                        e.stopPropagation()
-                        openKbGraph(kb)
-                      }
-                    "
-                    class=" p-1.5 text-slate-400 hover:text-purple-500 hover:bg-purple-50 rounded-md transition-all"
-                    title="知识图谱"
-                  >
-                    <svg
-                      class="w-4 h-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <circle cx="12" cy="12" r="3" />
-                      <circle cx="4" cy="8" r="2" />
-                      <circle cx="20" cy="8" r="2" />
-                      <circle cx="4" cy="16" r="2" />
-                      <circle cx="20" cy="16" r="2" />
-                      <line x1="6" y1="8" x2="9" y2="10" />
-                      <line x1="18" y1="8" x2="15" y2="10" />
-                      <line x1="6" y1="16" x2="9" y2="14" />
-                      <line x1="18" y1="16" x2="15" y2="14" />
-                    </svg>
-                  </button>
-                  <button
-                    v-if="kb.kb_type !== 'storage'"
-                    type="button"
-                    @click="
-                      (e) => {
-                        e.stopPropagation()
-                        openKbWiki(kb)
-                      }
-                    "
-                    class="p-1.5 text-slate-400 hover:text-blue-500 hover:bg-blue-50 rounded-md transition-all"
-                    title="知识库 Wiki"
-                  >
-                    <svg
-                      class="w-4 h-4"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.8"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      viewBox="0 0 24 24"
-                    >
-                      <path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v14H7.5A2.5 2.5 0 0 0 5 19.5z" />
-                      <path d="M5 19.5A2.5 2.5 0 0 1 7.5 17H19v4H7.5A2.5 2.5 0 0 1 5 19.5z" />
-                      <path d="M9 7.5h6M9 11h4" />
-                    </svg>
-                  </button>
-                  <button
-                    v-if="kb.current_user_permission === 'admin'"
-                    type="button"
-                    @click="(e) => handleTogglePublic(e, kb.id, kb.is_public)"
-                    class="p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                    :title="
-                      kb.is_public
-                        ? '当前公开，点击设为私有'
-                        : '当前私有，点击设为公开'
-                    "
-                  >
-                    <svg
-                      v-if="kb.is_public"
-                      class="h-4 w-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.8"
-                        d="M7 11V7a5 5 0 0 1 9.9-1M5 11h14v9H5z"
-                      />
-                    </svg>
-                    <svg
-                      v-else
-                      class="h-4 w-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <rect width="14" height="10" x="5" y="11" rx="1" />
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.8"
-                        d="M8 11V7a4 4 0 0 1 8 0v4"
-                      />
-                    </svg>
-                  </button>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 tabular-nums">
+                <div class="flex items-center gap-3">
+                  <span>{{ kb.children_kb_count || 0 }} 个子库</span>
+                  <span>{{ kb.file_count || 0 }} 个文件</span>
+                </div>
+                <div class="flex items-center gap-1.5">
                   <span
-                    v-else
-                    class="p-1.5 text-slate-400"
-                    :title="kb.is_public ? '公开' : '私有'"
+                    class="px-1.5 py-0.5 text-[11px] rounded-full border"
+                    :class="
+                      kb.is_public
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-slate-50 text-slate-500 border-slate-200'
+                    "
                   >
-                    <svg
-                      v-if="kb.is_public"
-                      class="h-4 w-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.8"
-                        d="M7 11V7a5 5 0 0 1 9.9-1M5 11h14v9H5z"
-                      />
-                    </svg>
-                    <svg
-                      v-else
-                      class="h-4 w-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <rect width="14" height="10" x="5" y="11" rx="1" />
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.8"
-                        d="M8 11V7a4 4 0 0 1 8 0v4"
-                      />
-                    </svg>
+                    {{ kb.is_public ? '公开' : '私有' }}
                   </span>
-                  <label
-                    class="flex items-center gap-1 px-1.5 text-slate-500"
-                    title="解析优先级"
-                  >
-                    <svg
-                      class="h-4 w-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.8"
-                        d="M4 7h16M7 12h10M10 17h4"
-                      />
-                    </svg>
-                    <input
-                      v-model.number="priorityDrafts[kb.id]"
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="1"
-                      :disabled="
-                        kb.kb_type === 'storage' ||
-                        prioritySaving[kb.id] ||
-                        (kb.current_user_permission !== 'editor' &&
-                          kb.current_user_permission !== 'admin')
-                      "
-                      class="w-9 bg-transparent text-center text-xs font-medium text-slate-600 outline-none disabled:text-slate-300"
-                      @click.stop
-                      @change="(e) => handleSaveParsePriority(e, kb)"
-                    />
-                  </label>
                   <span
                     v-if="kb.current_user_permission"
-                    class="px-2 py-0.5 text-xs rounded-full border"
+                    class="px-1.5 py-0.5 text-[11px] rounded-full border"
                     :class="{
                       'bg-purple-50 text-purple-600 border-purple-200':
                         kb.current_user_permission === 'admin',
@@ -993,83 +1164,6 @@ onBeforeUnmount(() => {
                           : '只读'
                     }}
                   </span>
-                  <button
-                    v-if="kb.current_user_permission === 'admin'"
-                    @click="
-                      (e) => {
-                        e.stopPropagation()
-                        openPermissionModal(kb)
-                      }
-                    "
-                    class=" p-1.5 text-slate-400 hover:text-purple-500 hover:bg-purple-50 rounded-md transition-all"
-                    title="权限管理"
-                  >
-                    <svg
-                      class="w-4 h-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"
-                      />
-                    </svg>
-                  </button>
-                  <button
-                    v-if="
-                      kb.current_user_permission === 'editor' ||
-                      kb.current_user_permission === 'admin'
-                    "
-                    @click="(e) => handleReparseChildKb(e, kb)"
-                    :disabled="
-                      kb.kb_type === 'storage' || childKbReparseLoading[kb.id]
-                    "
-                    class=" p-1.5 text-slate-400 hover:text-blue-500 hover:bg-blue-50 rounded-md transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-                    :title="
-                      kb.kb_type === 'storage'
-                        ? '存储型知识库不参与解析'
-                        : childKbReparseLoading[kb.id]
-                          ? '解析中...'
-                          : '重新解析该知识库'
-                    "
-                  >
-                    <svg
-                      class="w-4 h-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M4 4v6h6M20 20v-6h-6M5 19a9 9 0 0014-7M19 5a9 9 0 00-14 7"
-                      />
-                    </svg>
-                  </button>
-                  <button
-                    v-if="kb.current_user_permission === 'admin'"
-                    @click="(e) => handleDeleteKb(e, kb.id)"
-                    class=" p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-md transition-all"
-                    title="删除"
-                  >
-                    <svg
-                      class="w-4 h-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                      />
-                    </svg>
-                  </button>
                 </div>
               </div>
             </div>
@@ -1077,20 +1171,15 @@ onBeforeUnmount(() => {
         </section>
 
         <!-- Files -->
-        <section
-          class="file-section"
-          v-if="files.length > 0 || currentKb?.id !== null"
-        >
+        <section class="file-section" v-if="files.length > 0 || currentKb?.id !== null">
           <div
-            class="section-heading flex-col gap-3 border-b-2 border-slate-200 bg-slate-50/50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between lg:px-5"
+            class="section-heading flex-col gap-3 border-b border-slate-200 bg-slate-50/50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between lg:px-5"
           >
             <div>
-              <h3 class="text-base font-semibold text-slate-800">
-                {{ currentKb?.id == null ? '待归类文件' : '文件' }}
-              </h3>
-              <p class="mt-1 text-xs text-slate-500">
-                共 {{ totalFiles }} 个文件
-              </p>
+              <h2 class="text-base font-semibold text-slate-800">
+                {{ currentKb?.id == null ? '待归类文件' : '文件列表' }}
+              </h2>
+              <p class="mt-0.5 text-xs text-slate-500 tabular-nums">共 {{ totalFiles }} 个文件</p>
             </div>
             <div
               v-if="currentKb?.id !== null"
@@ -1100,24 +1189,61 @@ onBeforeUnmount(() => {
                 v-model="fileFilterName"
                 type="text"
                 placeholder="文件名搜索"
-                @keyup.enter="applyFileFilters"
+                aria-label="文件名搜索"
                 class="min-w-0 flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 sm:w-40 sm:flex-none"
+                @keyup.enter="applyFileFilters"
               />
               <input
                 v-model="fileFilterTag"
                 type="text"
                 placeholder="标签筛选"
-                @keyup.enter="applyFileFilters"
+                aria-label="标签筛选"
                 class="min-w-0 flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 sm:w-32 sm:flex-none"
+                @keyup.enter="applyFileFilters"
               />
               <button
                 type="button"
+                class="secondary-button button-sm"
                 @click="applyFileFilters"
-                class="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700"
               >
-                搜索
+                筛选
               </button>
             </div>
+          </div>
+
+          <div v-if="selectedFileIds.length" class="batch-toolbar m-3">
+            <span class="tabular-nums">已选择 {{ selectedFileIds.length }} 个文件</span>
+            <button type="button" :disabled="batchBusy" @click="batchMoveOpen = true">
+              批量移动
+            </button>
+            <button
+              type="button"
+              class="text-red-600"
+              :disabled="batchBusy"
+              @click="handleBatchDeleteFiles"
+            >
+              {{ batchBusy ? '处理中...' : '批量删除' }}
+            </button>
+            <button type="button" :disabled="batchBusy" @click="selectedFileIds = []">
+              取消选择
+            </button>
+          </div>
+
+          <div v-if="files.length" class="file-table-head">
+            <div class="flex items-center justify-center">
+              <input
+                type="checkbox"
+                aria-label="全选当前列表文件"
+                :checked="allVisibleSelected"
+                class="h-4 w-4 rounded border-slate-300"
+                @change="toggleSelectAllFiles($event.target.checked)"
+              />
+            </div>
+            <span>文件名</span>
+            <span>状态</span>
+            <span>切片方式</span>
+            <span>上传时间</span>
+            <span class="text-right">操作</span>
           </div>
 
           <div class="file-list">
@@ -1131,12 +1257,23 @@ onBeforeUnmount(() => {
               :file="file"
               :kb-type="currentKb?.kb_type"
               :highlighted="locatedFileId === file.id"
+              selectable
+              :selected="selectedFileIds.includes(file.id)"
               flat
+              @toggle-select="toggleFileSelection"
               @updated="handleFileAction"
               @deleted="handleFileAction"
+              @open-detail="activeFileDetail = $event"
+              @open-slices="activeFileSlices = $event"
+              @open-tags="activeFileTags = $event"
+              @open-settings="activeFileSettings = $event"
+              @open-move="activeFileMove = $event"
+              @open-graph="activeFileGraph = $event"
+              @open-archive="activeFileArchive = $event"
             />
           </div>
         </section>
+
         <div
           ref="listSentinel"
           class="flex min-h-14 items-center justify-center border-t border-slate-100 text-xs text-slate-400"
@@ -1144,15 +1281,77 @@ onBeforeUnmount(() => {
           <span v-if="loadingMore">正在加载更多内容...</span>
           <button
             v-else-if="hasMoreContent"
+            type="button"
             class="plain-button"
             @click="loadMoreContent"
           >
-            加载更多</button
-          ><span v-else-if="!hasMoreContent">已加载全部内容</span>
+            加载更多
+          </button>
+          <span v-else>已加载全部内容</span>
         </div>
       </div>
 
-      <!-- Permission Modal -->
+      <!-- Shared single-instance file modals -->
+      <Teleport to="body">
+        <div
+          v-if="activeFileDetail"
+          v-dialog
+          role="dialog"
+          aria-modal="true"
+          aria-label="文件详情"
+          class="detail-overlay"
+          @click.self="activeFileDetail = null"
+          @keydown.esc="activeFileDetail = null"
+        >
+          <FileDetail :file="activeFileDetail" @close="activeFileDetail = null" />
+        </div>
+      </Teleport>
+
+      <FileSlices
+        v-if="activeFileSlices"
+        :file="activeFileSlices"
+        @close="activeFileSlices = null"
+      />
+
+      <FileTagsModal
+        :file="activeFileTags"
+        @close="activeFileTags = null"
+        @updated="handleFileAction"
+      />
+
+      <FileSliceSettingsModal
+        :file="activeFileSettings"
+        @close="activeFileSettings = null"
+        @updated="handleFileAction"
+      />
+
+      <KnowledgeBaseSelector
+        :show="Boolean(activeFileMove)"
+        @close="activeFileMove = null"
+        @select="handleMoveFileToKb"
+      />
+
+      <KnowledgeBaseSelector
+        :show="batchMoveOpen"
+        @close="batchMoveOpen = false"
+        @select="handleBatchMoveToKb"
+      />
+
+      <KnowledgeGraph
+        v-if="activeFileGraph"
+        :file-id="activeFileGraph.id"
+        title="文件知识图谱"
+        :subtitle="activeFileGraph.filename"
+        @close="activeFileGraph = null"
+      />
+
+      <ArchiveViewer
+        v-if="activeFileArchive"
+        :file="activeFileArchive"
+        @close="activeFileArchive = null"
+      />
+
+      <!-- Workspace modals -->
       <KbPermissionModal
         :kb="permissionModalKb || {}"
         :show="showPermissionModal"

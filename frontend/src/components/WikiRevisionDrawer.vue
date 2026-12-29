@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../api.js'
+import { confirmDialog } from '../feedback'
 import { diffLines, foldDiff, summarizeDiff } from '../wikiDiff.js'
 
 const props = defineProps({
@@ -79,7 +80,12 @@ const select = async (item) => {
 const revert = async () => {
   if (!selected.value) return
   const version = selected.value.version
-  if (!window.confirm(`回滚到 v${version}？当前内容会先存成新的历史版本，仍可再回滚回来。`)) return
+  const confirmed = await confirmDialog({
+    title: '回滚 Wiki 版本',
+    message: `确定回滚到 v${version}？当前内容会先存成新的历史版本，之后仍可再回滚回来。`,
+    confirmText: '确认回滚',
+  })
+  if (!confirmed) return
   reverting.value = true
   error.value = ''
   try {

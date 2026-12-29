@@ -22,6 +22,12 @@ const USER_ID = readIdentity('htknow.userId', import.meta.env?.VITE_HTKNOW_USER_
 const USER_NAME = readIdentity('htknow.userName', import.meta.env?.VITE_HTKNOW_USER_NAME, '42tr')
 const ROLE = readIdentity('htknow.role', import.meta.env?.VITE_HTKNOW_ROLE, 'admin')
 
+export const currentIdentity = {
+  userId: USER_ID,
+  userName: USER_NAME,
+  role: ROLE,
+}
+
 // HTTP 头只能放 ASCII，用户名可能是中文，因此统一用 `b64:` 前缀显式编码（后端按此约定解码）。
 const encodeUserName = (name) => {
   try {
@@ -86,7 +92,7 @@ export const api = {
     return consumeChatStream(response, onEvent)
   },
   // 搜索
-  async search(query, kbId = null, fileId = null) {
+  async search(query, kbId = null, fileId = null, signal) {
     let url = `${API_BASE}/search/?query=${encodeURIComponent(query)}`
     if (kbId) {
       url += `&kb_id=${kbId}`
@@ -96,13 +102,14 @@ export const api = {
     }
     const response = await fetch(url, {
       headers: getHeaders(),
+      signal,
     })
-    if (!response.ok) throw new Error('搜索失败')
+    if (!response.ok) throw new Error(await readErrorMessage(response, '搜索失败'))
     const data = await response.json()
     return data.results || []
   },
 
-  async searchImage(file, text = '', kbId = null, fileId = null) {
+  async searchImage(file, text = '', kbId = null, fileId = null, signal) {
     const formData = new FormData()
     formData.append('file', file)
     formData.append('text', text)
@@ -121,8 +128,9 @@ export const api = {
       method: 'POST',
       headers: getHeaders(false),
       body: formData,
+      signal,
     })
-    if (!response.ok) throw new Error('图片搜索失败')
+    if (!response.ok) throw new Error(await readErrorMessage(response, '图片搜索失败'))
     const data = await response.json()
     return data.results || []
   },

@@ -188,10 +188,29 @@
 
     <script>
       (function () {
+        const readIdentity = (key, fallback) => {
+          try {
+            const val = window.localStorage?.getItem(key);
+            if (val) return val;
+          } catch (_) {}
+          return fallback;
+        };
+
+        const encodeUserName = (name) => {
+          try {
+            const bytes = new TextEncoder().encode(name);
+            let binary = "";
+            bytes.forEach((b) => { binary += String.fromCharCode(b); });
+            return `b64:${btoa(binary)}`;
+          } catch (_) {
+            return name;
+          }
+        };
+
         const HEADERS = {
-          "x-user-id": "user1",
-          "x-user-name": "42tr",
-          "x-role": "admin",
+          "x-user-id": readIdentity("htknow.userId", "user1"),
+          "x-user-name": encodeUserName(readIdentity("htknow.userName", "42tr")),
+          "x-role": readIdentity("htknow.role", "admin"),
         };
 
         const params = new URLSearchParams(window.location.search);
@@ -203,7 +222,13 @@
         const app = document.getElementById("app");
 
         const showError = (msg) => {
-          app.innerHTML = `<div class="error"><div>❌ ${msg}</div></div>`;
+          app.textContent = "";
+          const wrap = document.createElement("div");
+          wrap.className = "error";
+          const inner = document.createElement("div");
+          inner.textContent = `加载失败：${msg}`;
+          wrap.appendChild(inner);
+          app.appendChild(wrap);
         };
 
         if (!fileId) {

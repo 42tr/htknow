@@ -4,6 +4,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { api } from '../api.js'
 import { vDialog } from '../dialog'
+import { confirmDialog } from '../feedback'
 import WikiRevisionDrawer from './WikiRevisionDrawer.vue'
 
 const props = defineProps({
@@ -69,6 +70,8 @@ const relinking = ref(false)
 const showCreate = ref(false)
 const creating = ref(false)
 const createForm = ref({ title: '', page_type: 'concept', summary: '', content: '' })
+const fullscreen = ref(false)
+const editMode = ref('split') // edit | split | preview
 let pollTimer = null
 let requestSeq = 0
 
@@ -110,6 +113,72 @@ const bodyHtml = computed(() => {
   if (!content.trim()) return ''
   return DOMPurify.sanitize(marked.parse(rewriteWikiLinks(content), { gfm: true, breaks: true }))
 })
+
+const editPreviewHtml = computed(() => {
+  const content = editForm.value.content || ''
+  if (!content.trim()) return '<p class="text-slate-400">暂无正文预览</p>'
+  return DOMPurify.sanitize(marked.parse(rewriteWikiLinks(content), { gfm: true, breaks: true }))
+})
+
+const extractHeadings = (source) => {
+  let fenced = false
+  const headings = []
+  for (const line of String(source || '').split('\n')) {
+    const trimmed = line.trimStart()
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      fenced = !fenced
+      continue
+    }
+    if (fenced) continue
+    const match = /^(#{1,3})\s+(.+?)\s*#*$/.exec(trimmed)
+    if (match) {
+      headings.push({
+        index: headings.length,
+        level: match[1].length,
+        text: match[2].replace(/\[\[([^\][|]+)\|([^\]]*)\]\]/g, '$2').replace(/\[\[([^\][|]+)\]\]/g, '$1'),
+      })
+    }
+  }
+  return headings
+}
+
+const tocHeadings = computed(() => extractHeadings(detail.value?.content || ''))
+
+const scrollToHeading = (index) => {
+  const nodes = document.querySelectorAll('.wiki-markdown h1, .wiki-markdown h2, .wiki-markdown h3')
+  nodes[index]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+const isDirty = computed(() => {
+  if (!editing.value || !detail.value) return false
+  const page = detail.value.page
+  return (
+    editForm.value.title !== (page.title || '') ||
+    editForm.value.summary !== (page.summary || '') ||
+    editForm.value.content !== (detail.value.content || '') ||
+    editForm.value.aliases !== (page.aliases || []).join('、')
+  )
+})
+
+const confirmDiscardEdit = async () => {
+  if (!isDirty.value) return true
+  return confirmDialog({
+    title: '放弃未保存的修改',
+    message: '当前 Wiki 页面还有未保存的内容，离开后修改会丢失。确定继续吗？',
+    confirmText: '放弃修改',
+    danger: true,
+  })
+}
+
+const requestClose = async () => {
+  if (!(await confirmDiscardEdit())) return
+  emit('close')
+}
+
+const cancelEdit = async () => {
+  if (!(await confirmDiscardEdit())) return
+  editing.value = false
+}
 
 const statusText = computed(() => {
   if (!status.value) return ''
@@ -184,6 +253,9 @@ const loadConfig = async () => {
 const openPage = async (slug) => {
   const target = (slug || '').trim()
   if (!target) return
+  if (editing.value && target !== currentSlug.value) {
+    if (!(await confirmDiscardEdit())) return
+  }
   const request = ++requestSeq
   loadingPage.value = true
   error.value = ''
@@ -273,7 +345,12 @@ const saveConfig = async () => {
 }
 
 const rebuild = async () => {
-  if (!window.confirm('将按当前配置为已完成解析的文件重新生成 Wiki，可能产生较多 LLM 调用。继续？')) return
+  const confirmed = await confirmDialog({
+    title: '重建全库 Wiki',
+    message: '将按当前配置为已完成解析的文件重新生成 Wiki，可能产生较多 LLM 调用。确定继续？',
+    confirmText: '开始重建',
+  })
+  if (!confirmed) return
   rebuilding.value = true
   error.value = ''
   try {
@@ -350,7 +427,13 @@ const changeStatus = async (status) => {
 const removePage = async () => {
   if (!detail.value) return
   const title = detail.value.page.title || currentSlug.value
-  if (!window.confirm(`删除「${title}」？历史版本会一并清除。只是不想让它出现在目录里的话，请用归档。`)) return
+  const confirmed = await confirmDialog({
+    title: '删除 Wiki 页面',
+    message: `删除「${title}」后历史版本会一并清除。如果只是不想让它出现在目录里，建议使用归档。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!confirmed) return
   error.value = ''
   try {
     await api.deleteWikiPage(props.kbId, currentSlug.value)
@@ -500,8 +583,20 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div class="upload-overlay" @click.self="emit('close')" @keydown.esc="emit('close')">
-      <section v-dialog class="wiki-dialog" role="dialog" aria-modal="true" :aria-label="title">
+    <div
+      class="upload-overlay"
+      :class="{ 'is-fullscreen': fullscreen }"
+      @click.self="requestClose"
+      @keydown.esc="requestClose"
+    >
+      <section
+        v-dialog
+        class="wiki-dialog"
+        :class="{ 'is-fullscreen': fullscreen }"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="title"
+      >
         <div class="panel-heading">
           <div>
             <h2>{{ title }}</h2>
@@ -509,16 +604,25 @@ onBeforeUnmount(() => {
           </div>
           <div class="wiki-heading-actions">
             <span v-if="statusText" class="wiki-badge" :class="{ busy: building }">{{ statusText }}</span>
-            <button v-if="canEdit" class="plain-button" :aria-expanded="showCreate" @click="showCreate = !showCreate; showLint = false">
+            <button v-if="canEdit" type="button" class="plain-button" :aria-expanded="showCreate" @click="showCreate = !showCreate; showLint = false">
               {{ showCreate ? '收起新建' : '新建条目' }}
             </button>
-            <button class="plain-button" :aria-expanded="showLint" @click="toggleLint">
+            <button type="button" class="plain-button" :aria-expanded="showLint" @click="toggleLint">
               {{ showLint ? '收起体检' : '体检' }}
             </button>
-            <button class="plain-button" :aria-expanded="showSettings" @click="showSettings = !showSettings">
+            <button type="button" class="plain-button" :aria-expanded="showSettings" @click="showSettings = !showSettings">
               {{ showSettings ? '收起设置' : '设置' }}
             </button>
-            <button class="plain-button" aria-label="关闭 Wiki" @click="emit('close')">✕</button>
+            <button
+              type="button"
+              class="plain-button"
+              :title="fullscreen ? '退出全屏' : '全屏阅读'"
+              :aria-label="fullscreen ? '退出全屏' : '全屏阅读'"
+              @click="fullscreen = !fullscreen"
+            >
+              {{ fullscreen ? '退出全屏' : '全屏' }}
+            </button>
+            <button type="button" class="plain-button" aria-label="关闭 Wiki" @click="requestClose">✕</button>
           </div>
         </div>
 
@@ -719,20 +823,56 @@ onBeforeUnmount(() => {
                   <span>别名</span>
                   <input v-model="editForm.aliases" type="text" placeholder="用顿号或逗号分隔，用于交叉链接匹配" />
                 </label>
-                <label class="wiki-field">
-                  <span>正文（Markdown，内链写作 [[slug|显示名]]）</span>
-                  <textarea v-model="editForm.content" rows="18"></textarea>
-                </label>
+                <div class="wiki-field">
+                  <div class="flex items-center justify-between gap-2">
+                    <span>正文（Markdown，内链写作 [[slug|显示名]]）</span>
+                    <div class="wiki-edit-mode-bar" role="group" aria-label="编辑模式">
+                      <button type="button" :class="{ active: editMode === 'edit' }" @click="editMode = 'edit'">源码</button>
+                      <button type="button" :class="{ active: editMode === 'split' }" @click="editMode = 'split'">分栏预览</button>
+                      <button type="button" :class="{ active: editMode === 'preview' }" @click="editMode = 'preview'">仅预览</button>
+                    </div>
+                  </div>
+                  <div :class="{ 'wiki-edit-split': editMode === 'split' }">
+                    <textarea
+                      v-if="editMode !== 'preview'"
+                      v-model="editForm.content"
+                      rows="18"
+                      aria-label="Wiki 正文"
+                    ></textarea>
+                    <article
+                      v-if="editMode !== 'edit'"
+                      class="wiki-markdown wiki-edit-preview"
+                      v-html="editPreviewHtml"
+                    ></article>
+                  </div>
+                </div>
                 <div class="wiki-edit-actions">
                   <span class="wiki-warn">保存前会自动留下版本快照，可随时回滚；自动生成的内容不会再覆盖人工编辑。</span>
-                  <button type="button" class="secondary-button" :disabled="savingEdit" @click="editing = false">取消</button>
-                  <button type="submit" class="secondary-button" :disabled="savingEdit">
+                  <button type="button" class="secondary-button" :disabled="savingEdit" @click="cancelEdit">取消</button>
+                  <button type="submit" class="primary-button" :disabled="savingEdit">
                     {{ savingEdit ? '保存中…' : '保存' }}
                   </button>
                 </div>
               </form>
 
-              <article v-else class="wiki-markdown" v-html="bodyHtml"></article>
+              <div v-else class="wiki-content-layout">
+                <article class="wiki-markdown wiki-content-main" v-html="bodyHtml"></article>
+                <aside v-if="tocHeadings.length >= 2" class="wiki-toc" aria-label="本页目录">
+                  <p class="wiki-toc-title">本页目录</p>
+                  <ul>
+                    <li v-for="heading in tocHeadings" :key="heading.index">
+                      <button
+                        type="button"
+                        :class="`wiki-toc-l${heading.level}`"
+                        :title="heading.text"
+                        @click="scrollToHeading(heading.index)"
+                      >
+                        {{ heading.text }}
+                      </button>
+                    </li>
+                  </ul>
+                </aside>
+              </div>
 
               <section v-if="related.outgoing.length || related.incoming.length" class="wiki-links">
                 <div v-if="related.outgoing.length">

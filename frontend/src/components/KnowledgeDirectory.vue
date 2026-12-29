@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { api } from '../api'
+import { vMenu } from '../dialog'
 import ResourceIcon from './ResourceIcon.vue'
 const props = defineProps({
   parentId: { default: null },
@@ -78,7 +79,7 @@ onMounted(load)
           />
           <span class="directory-label">{{ kb.name }}</span>
         </button>
-        <details class="directory-actions" @click.stop>
+        <details v-menu class="directory-actions" @click.stop>
           <summary :aria-label="`${kb.name} 的更多操作`" title="更多操作">
             ...
           </summary>
