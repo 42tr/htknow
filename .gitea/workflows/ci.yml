@@ -120,6 +120,13 @@ jobs:
           npm ci --cache .npm-cache --prefer-online
           npm run build
 
+      - name: Test and build MCP app assets for RustEmbed
+        working-directory: mcp-app
+        run: |
+          npm ci --cache .npm-cache --prefer-online
+          npm test
+          npm run build
+
       - name: Run tests
         run: cargo test --workspace --all-features
 
@@ -214,6 +221,10 @@ jobs:
           npm config set registry https://registry.npmjs.org
           npm config set replace-registry-host always
           npm ci --cache .npm-cache --prefer-online
+
+      - name: Test frontend
+        working-directory: frontend
+        run: npm test
 
       - name: Build
         working-directory: frontend

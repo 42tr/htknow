@@ -277,7 +277,7 @@ async fn ensure_file_writable(pool: &SqlitePool, file: &File, auth_user: &AuthUs
     let is_admin = auth_user.is_admin();
     match file.kb_id {
         Some(kb_id) => {
-            let perm = super::knowledge_base::get_kb_permission(pool, kb_id, &auth_user.user_id, is_admin).await;
+            let perm = super::knowledge_base::permission_for_write(pool, kb_id, auth_user).await?;
             if !super::knowledge_base::meets_requirement(perm.as_deref(), "editor") {
                 return Err(ApiError::Forbidden("Permission denied. Requires editor or admin.".to_string()));
             }
@@ -707,9 +707,7 @@ pub async fn upload(
         kb_type = kb_type_value;
 
         // Check KB permission: need editor or admin to upload
-        let perm =
-            super::knowledge_base::get_kb_permission(&pool, kb_id_value, &auth_user.user_id, auth_user.is_admin())
-                .await;
+        let perm = super::knowledge_base::permission_for_write(&pool, kb_id_value, &auth_user).await?;
         if !super::knowledge_base::meets_requirement(perm.as_deref(), "editor") {
             return Err(ApiError::Forbidden(
                 "Permission denied. Requires editor or admin to upload files.".to_string(),
@@ -728,7 +726,10 @@ pub async fn upload(
 
     // Register the whole multipart batch atomically. If any metadata insert fails,
     // the transaction rolls back and TempFileGuard removes every uploaded file.
-    let mut insert_tx = pool.begin().await?;
+    let mut insert_tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(id) = kb_id {
+        ensure_destination_exists(&mut insert_tx, id).await?;
+    }
     let mut inserted_files: Vec<(i64, String)> = Vec::with_capacity(files_data.len());
     for (hash, filename, filepath, size) in files_data {
         let sql = "INSERT INTO files (user_id, user_name, hash, filename, path, size, slice_type, kb_id, is_public, tags, status, log, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
@@ -1230,7 +1231,10 @@ pub async fn move_to_kb(
     for (kb_id, slug) in affected {
         _page_locks.push(crate::wiki::ingest::acquire_slug_lock(format!("{kb_id}:{slug}")).await?);
     }
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(id) = req.target_kb_id {
+        ensure_destination_exists(&mut tx, id).await?;
+    }
     let update_result = sqlx::query(
         "UPDATE files SET kb_id = ?, status = ?, log = ?, updated_at = strftime('%s','now') WHERE id = ? AND status != 2 AND updated_at = ?",
     )
@@ -1284,6 +1288,7 @@ pub async fn move_to_kb(
     responses(
         (status = 200, description = "批量删除完成（可能部分成功）", body = BatchDeleteFilesResp),
         (status = 400, description = "请求参数错误"),
+        (status = 409, description = "删除范围外的文件仍在复用解析结果"),
         (status = 401, description = "未授权")
     ),
     security(
@@ -1337,6 +1342,7 @@ pub async fn reparse_failed(
     ),
     responses(
         (status = 200, description = "成功删除文件"),
+        (status = 409, description = "其他文件仍在复用解析结果"),
         (status = 401, description = "未授权"),
         (status = 404, description = "文件不存在")
     ),
@@ -1377,40 +1383,31 @@ fn normalize_batch_delete_ids(ids: Vec<i64>) -> ApiResult<Vec<i64>> {
     Ok(normalized)
 }
 
-async fn query_deletable_files(pool: &SqlitePool, ids: &[i64], auth_user: &AuthUser) -> Result<Vec<File>, sqlx::Error> {
-    let is_admin = auth_user.is_admin();
-    // Fetch all files by id first
-    let mut qb = QueryBuilder::<Sqlite>::new(&format!("SELECT {} FROM files WHERE id IN (", FILE_COLS_NO_CONTENT));
+// 上传/移动可能在删除提交后才取得写锁，files.kb_id 本身没有外键约束。
+async fn ensure_destination_exists(tx: &mut sqlx::Transaction<'_, Sqlite>, id: i64) -> ApiResult<()> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM knowledge_bases WHERE id = ?)")
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await?;
+    if !exists {
+        return Err(ApiError::NotFound("Knowledge base not found".to_string()));
+    }
+    Ok(())
+}
+
+async fn query_deletable_files(
+    tx: &mut sqlx::Transaction<'_, Sqlite>, ids: &[i64], user: &AuthUser,
+) -> Result<Vec<File>, sqlx::Error> {
+    let mut qb = QueryBuilder::<Sqlite>::new(format!("SELECT {FILE_COLS_NO_CONTENT} FROM files WHERE id IN ("));
     crate::db::push_i64_list(&mut qb, ids);
     qb.push(")");
-    let all_files: Vec<File> = qb.build_query_as::<File>().fetch_all(pool).await?;
-
-    if is_admin {
-        return Ok(all_files);
+    if !user.is_admin() {
+        qb.push(" AND ((kb_id IS NULL AND user_id = ").push_bind(&user.user_id);
+        qb.push(") OR kb_id IN (SELECT id FROM knowledge_bases WHERE user_id = ").push_bind(&user.user_id);
+        qb.push(") OR kb_id IN (SELECT kb_id FROM kb_permissions WHERE user_id = ").push_bind(&user.user_id);
+        qb.push(" AND permission IN ('editor','admin')))");
     }
-
-    // Filter: keep files where user has editor permission on the KB, or owns unassigned files.
-    // Batch-resolve KB permissions to avoid an N+1 query per file.
-    let kb_ids: Vec<i64> = all_files.iter().filter_map(|f| f.kb_id).collect();
-    let perms = super::knowledge_base::get_kb_permissions_batch(pool, &kb_ids, &auth_user.user_id, false).await;
-
-    let mut deletable = Vec::new();
-    for file in all_files {
-        match file.kb_id {
-            Some(kb_id) => {
-                let perm = perms.get(&kb_id).map(String::as_str);
-                if super::knowledge_base::meets_requirement(perm, "editor") {
-                    deletable.push(file);
-                }
-            }
-            None => {
-                if file.user_id == auth_user.user_id {
-                    deletable.push(file);
-                }
-            }
-        }
-    }
-    Ok(deletable)
+    qb.build_query_as().fetch_all(&mut **tx).await
 }
 
 async fn clear_file_parse_rows_in_tx(tx: &mut sqlx::Transaction<'_, Sqlite>, file_id: i64) -> Result<(), sqlx::Error> {
@@ -1461,31 +1458,28 @@ async fn clear_file_parse_rows_for_ids_in_tx(
     Ok(())
 }
 
+/// 调用方持有 BEGIN IMMEDIATE 事务。只拆分 SQL 语句，不分批提交。
 pub(crate) async fn delete_file_rows_in_tx(
     tx: &mut sqlx::Transaction<'_, Sqlite>, file_ids: &[i64],
-) -> Result<(), sqlx::Error> {
-    if !file_ids.is_empty() {
-        // 先取得 SQLite 写锁，避免 deferred transaction 在并发读后升级写锁时返回 SQLITE_BUSY。
-        let mut lock_qb = QueryBuilder::<Sqlite>::new("UPDATE files SET updated_at = updated_at WHERE id IN (");
-        crate::db::push_i64_list(&mut lock_qb, file_ids);
-        lock_qb.push(")");
-        lock_qb.build().execute(&mut **tx).await?;
-
-        let mut refs_qb = QueryBuilder::<Sqlite>::new(
-            "SELECT COUNT(*) FROM parse_artifacts pa JOIN files ref ON ref.artifact_id = pa.id \
-             WHERE pa.source_file_id IN (",
-        );
-        crate::db::push_i64_list(&mut refs_qb, file_ids);
-        refs_qb.push(") AND ref.id NOT IN (");
-        crate::db::push_i64_list(&mut refs_qb, file_ids);
-        refs_qb.push(")");
-        let external_refs: i64 = refs_qb.build_query_scalar().fetch_one(&mut **tx).await?;
-        if external_refs > 0 {
-            return Err(sqlx::Error::Protocol(
-                "cannot delete a parse artifact source while other files still reference it".to_string(),
-            ));
-        }
+) -> ApiResult<Vec<String>> {
+    if file_ids.is_empty() {
+        return Ok(Vec::new());
     }
+    // 全部待删 ID 共享一个绑定参数，跨批次的内部引用不构成冲突。
+    let external: bool = sqlx::query_scalar(
+        "WITH deleting(id) AS (SELECT value FROM json_each(?))
+         SELECT EXISTS(SELECT 1 FROM parse_artifacts pa JOIN files f ON f.artifact_id = pa.id
+                       WHERE pa.source_file_id IN (SELECT id FROM deleting)
+                         AND f.id NOT IN (SELECT id FROM deleting))",
+    )
+    .bind(serde_json::to_string(file_ids)?)
+    .fetch_one(&mut **tx)
+    .await?;
+    if external {
+        return Err(ApiError::Conflict("其他文件仍在复用待删除文件的解析结果，未删除任何内容。".to_string()));
+    }
+
+    let paths = collect_image_paths_by_file_on(&mut **tx, file_ids).await?;
     clear_file_parse_rows_for_ids_in_tx(tx, file_ids).await?;
 
     for chunk in file_ids.chunks(SQLITE_DELETE_CHUNK_SIZE) {
@@ -1496,31 +1490,38 @@ pub(crate) async fn delete_file_rows_in_tx(
     }
 
     for chunk in file_ids.chunks(SQLITE_DELETE_CHUNK_SIZE) {
+        for table in ["file_images", "image_descriptions"] {
+            let mut images = QueryBuilder::<Sqlite>::new(format!("DELETE FROM {table} WHERE file_id IN ("));
+            crate::db::push_i64_list(&mut images, chunk);
+            images.push(")");
+            images.build().execute(&mut **tx).await?;
+        }
+
         let mut files_qb = QueryBuilder::<Sqlite>::new("DELETE FROM files WHERE id IN (");
         crate::db::push_i64_list(&mut files_qb, chunk);
         files_qb.push(")");
         files_qb.build().execute(&mut **tx).await?;
     }
 
-    Ok(())
-}
-
-/// 每批文件在独立事务里删除的批大小。SQLite 写串行，单个超大事务会长时间持有写锁、
-/// 阻塞其它写入；分批提交把锁持有时间限制在每批范围内。
-const FILE_DELETE_TX_BATCH_SIZE: usize = 500;
-
-/// 分批删除文件相关行，每批独立提交。
-///
-/// 与 [`delete_file_rows_in_tx`] 的区别：后者把全部删除塞进调用方的单个事务（适合少量文件、
-/// 需要与其它操作原子提交的场景）；本函数用于删除可能极多的文件（如删除整个知识库），
-/// 牺牲整体原子性换取更短的写锁持有时间。失败时已提交的批次不会回滚，重试可继续。
-pub(crate) async fn delete_file_rows_batched(pool: &SqlitePool, file_ids: &[i64]) -> Result<(), sqlx::Error> {
-    for batch in file_ids.chunks(FILE_DELETE_TX_BATCH_SIZE) {
-        let mut tx = pool.begin().await?;
-        delete_file_rows_in_tx(&mut tx, batch).await?;
-        tx.commit().await?;
+    // 图片目录全局共享，其他文件仍引用的图片不能清理。
+    let paths: HashSet<_> = paths.into_values().flatten().collect();
+    if paths.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(())
+    let names: Vec<_> = paths.iter().map(|path| image_basename(path)).collect();
+    let retained: HashSet<String> = sqlx::query_scalar::<_, String>(
+        "SELECT DISTINCT image_name FROM file_images WHERE image_name IN (SELECT value FROM json_each(?))",
+    )
+    .bind(serde_json::to_string(&names)?)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect();
+    Ok(paths
+        .iter()
+        .filter(|p| !retained.contains(&image_basename(p)))
+        .filter_map(|p| resolve_image_storage_path(p))
+        .collect())
 }
 
 async fn query_failed_file_ids_for_reparse(
@@ -1832,7 +1833,8 @@ async fn execute_batch_delete(
     let requested = ids.len() as i64;
 
     let step_start = Instant::now();
-    let deletable_files = query_deletable_files(pool, &ids, auth_user).await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let deletable_files = query_deletable_files(&mut tx, &ids, auth_user).await?;
     debug!(
         "file_batch_delete query_deletable count={} requested={} {}ms",
         deletable_files.len(),
@@ -1874,12 +1876,8 @@ async fn execute_batch_delete(
     }
 
     let step_start = Instant::now();
-    let image_paths = collect_image_paths_for_files(pool, &file_ids).await?;
-    debug!("file_batch_delete collect_image_paths ids={} {}ms", file_ids.len(), step_start.elapsed().as_millis());
-
-    let step_start = Instant::now();
-    // Delete in bounded transactions so a large request cannot monopolize SQLite's writer lock.
-    delete_file_rows_batched(pool, &file_ids).await?;
+    let image_paths = delete_file_rows_in_tx(&mut tx, &file_ids).await?;
+    tx.commit().await?;
     debug!("file_batch_delete delete_rows ids={} {}ms", file_ids.len(), step_start.elapsed().as_millis());
 
     let step_start = Instant::now();
@@ -1938,6 +1936,12 @@ pub(crate) async fn collect_image_raw_paths_for_files(pool: &SqlitePool, file_id
 pub(crate) async fn collect_image_raw_paths_by_file(
     pool: &SqlitePool, file_ids: &[i64],
 ) -> AnyResult<HashMap<i64, Vec<String>>> {
+    collect_image_paths_by_file_on(&mut *pool.acquire().await?, file_ids).await
+}
+
+async fn collect_image_paths_by_file_on(
+    conn: &mut sqlx::SqliteConnection, file_ids: &[i64],
+) -> AnyResult<HashMap<i64, Vec<String>>> {
     if file_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -1968,7 +1972,7 @@ pub(crate) async fn collect_image_raw_paths_by_file(
         let mut qb = QueryBuilder::<Sqlite>::new("SELECT id, meta FROM files WHERE id IN (");
         crate::db::push_i64_list(&mut qb, chunk);
         qb.push(")");
-        let rows: Vec<(i64, Option<String>)> = qb.build_query_as().fetch_all(pool).await?;
+        let rows: Vec<(i64, Option<String>)> = qb.build_query_as().fetch_all(&mut *conn).await?;
         for (file_id, meta) in rows {
             if let Some(paths) = extract_custom_image_paths_from_meta(meta.as_deref())
                 && let Some(state) = states.get_mut(&file_id)
@@ -1984,7 +1988,7 @@ pub(crate) async fn collect_image_raw_paths_by_file(
         .copied()
         .filter(|id| states.get(id).is_some_and(|state| !state.has_pdf_contents && !state.meta_checked))
         .collect();
-    let mut regex_paths = extract_slice_image_paths_by_file(pool, &regex_candidate_ids).await?;
+    let mut regex_paths = extract_slice_image_paths_by_file(conn, &regex_candidate_ids).await?;
     for file_id in regex_candidate_ids {
         if let Some(paths) = regex_paths.remove(&file_id)
             && let Some(state) = states.get_mut(&file_id)
@@ -2099,7 +2103,7 @@ pub(crate) async fn backfill_missing_image_meta_for_files(
         return Ok(0);
     }
 
-    let mut extracted = extract_slice_image_paths_by_file(pool, &candidate_ids).await?;
+    let mut extracted = extract_slice_image_paths_by_file(&mut *pool.acquire().await?, &candidate_ids).await?;
     let mut updated = 0usize;
     for file_id in candidate_ids {
         let paths = extracted.remove(&file_id).unwrap_or_default();
@@ -2190,7 +2194,7 @@ fn parse_meta_object(meta: Option<&str>) -> serde_json::Map<String, serde_json::
 }
 
 async fn extract_slice_image_paths_by_file(
-    pool: &SqlitePool, file_ids: &[i64],
+    conn: &mut sqlx::SqliteConnection, file_ids: &[i64],
 ) -> Result<HashMap<i64, Vec<String>>, sqlx::Error> {
     let mut result: HashMap<i64, Vec<String>> = HashMap::new();
     let mut seen: HashMap<i64, HashSet<String>> = HashMap::new();
@@ -2202,7 +2206,7 @@ async fn extract_slice_image_paths_by_file(
         let mut qb = QueryBuilder::<Sqlite>::new("SELECT DISTINCT file_id FROM slices WHERE file_id IN (");
         crate::db::push_i64_list(&mut qb, chunk);
         qb.push(")");
-        let rows: Vec<i64> = qb.build_query_scalar().fetch_all(pool).await?;
+        let rows: Vec<i64> = qb.build_query_scalar().fetch_all(&mut *conn).await?;
         for file_id in rows {
             let contents =
                 crate::slice_content::read_all(file_id).await.map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
@@ -2414,6 +2418,8 @@ pub struct FileStatsQuery {
     params(ListQuery),
     responses(
         (status = 200, description = "成功返回文件列表", body = FileListResponse),
+        (status = 400, description = "kb_id 格式无效"),
+        (status = 404, description = "知识库不存在或无权限"),
         (status = 401, description = "未授权")
     ),
     security(
@@ -2434,7 +2440,8 @@ pub async fn list(
     let kb_filter = match query.kb_id.as_deref() {
         Some("null") | Some("unassigned") => Some(None),
         Some(kb_id_str) => {
-            let kb_id = kb_id_str.parse::<i64>().map_err(|_| ApiError::internal("Invalid kb_id format"))?;
+            let kb_id =
+                kb_id_str.parse::<i64>().map_err(|_| ApiError::BadRequest("Invalid kb_id format".to_string()))?;
             common::ensure_kb_accessible(&pool, kb_id, &user_id, is_admin).await?;
             Some(Some(kb_id))
         }
@@ -2534,6 +2541,8 @@ pub async fn list(
     params(FileStatsQuery),
     responses(
         (status = 200, description = "成功返回文件状态统计", body = FileStatusBreakdown),
+        (status = 400, description = "kb_id 格式无效"),
+        (status = 404, description = "知识库不存在或无权限"),
         (status = 401, description = "未授权")
     ),
     security(

@@ -255,7 +255,7 @@ export const api = {
       method: 'DELETE',
       headers: getHeaders(),
     })
-    if (!response.ok) throw new Error('删除知识库失败')
+    if (!response.ok) throw new Error(await readErrorMessage(response, '删除知识库失败'))
     return
   },
 
@@ -341,7 +341,7 @@ export const api = {
       method: 'DELETE',
       headers: getHeaders(),
     })
-    if (!response.ok) throw new Error('删除文件失败')
+    if (!response.ok) throw new Error(await readErrorMessage(response, '删除文件失败'))
     return
   },
 

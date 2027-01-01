@@ -43,7 +43,7 @@ pub fn ensure_admin(auth_user: &AuthUser) -> ApiResult<()> {
 
 /// 校验用户能否访问指定知识库（owner / public / 显式授权）。不存在或无权限返回 NotFound。
 pub async fn ensure_kb_accessible(pool: &SqlitePool, kb_id: i64, user_id: &str, is_admin: bool) -> ApiResult<()> {
-    let perm = knowledge_base::get_kb_permission(pool, kb_id, user_id, is_admin).await;
+    let perm = knowledge_base::get_kb_permission(pool, kb_id, user_id, is_admin).await?;
     if perm.is_none() {
         return Err(ApiError::NotFound("Knowledge base not found or permission denied".to_string()));
     }
@@ -52,7 +52,7 @@ pub async fn ensure_kb_accessible(pool: &SqlitePool, kb_id: i64, user_id: &str, 
 
 /// 校验用户是否为指定知识库的 editor / admin。无权限返回 Forbidden。
 pub async fn ensure_kb_editor_or_admin(pool: &SqlitePool, kb_id: i64, auth_user: &AuthUser) -> ApiResult<()> {
-    let perm = knowledge_base::get_kb_permission(pool, kb_id, &auth_user.user_id, auth_user.is_admin()).await;
+    let perm = knowledge_base::permission_for_write(pool, kb_id, auth_user).await?;
     if !knowledge_base::meets_requirement(perm.as_deref(), "editor") {
         return Err(ApiError::Forbidden("Permission denied. Requires editor or admin.".to_string()));
     }

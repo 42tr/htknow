@@ -14,8 +14,9 @@ async fn knowledge_base_flow() {
     let unauth_res = app.clone().oneshot(unauth_req).await.unwrap();
     assert_eq!(unauth_res.status(), StatusCode::UNAUTHORIZED);
 
+    let prefix = format!("integration-kb-{}-", next_seq());
     let create_body = serde_json::json!({
-        "name": "Integration KB",
+        "name": prefix,
         "description": "kb for integration tests",
         "kb_type": "analysis",
         "parent_id": null,
@@ -30,16 +31,15 @@ async fn knowledge_base_flow() {
     let list_req = authed_empty_request("GET", "/api/v1/knowledge/knowledge_base/", &user);
     let list_res = app.clone().oneshot(list_req).await.unwrap();
     assert_eq!(list_res.status(), StatusCode::OK);
-    let list_bytes = list_res.into_body().collect().await.unwrap().to_bytes();
-    let list_json: Value = serde_json::from_slice(&list_bytes).unwrap();
-    let list: Vec<Value> = serde_json::from_value(list_json["items"].clone()).unwrap();
-    assert!(list.iter().any(|kb| kb["id"].as_i64() == Some(kb_id) && kb["name"].as_str() == Some("Integration KB")));
-    assert!(list_json["total"].as_i64().unwrap() >= 1);
+    let list_json = response_json(list_res).await;
+    let list = list_json["items"].as_array().unwrap();
+    assert!(list.iter().any(|kb| kb["id"] == kb_id && kb["name"] == prefix));
+    assert_eq!(list_json["total"], list.len());
 
-    // Create more KBs to exercise pagination
+    let mut expected_ids = vec![kb_id];
     for i in 0..3 {
         let body = serde_json::json!({
-            "name": format!("Integration KB Paged {}", i),
+            "name": format!("{prefix}{i}"),
             "description": "kb for pagination tests",
             "kb_type": "analysis",
             "parent_id": null,
@@ -48,34 +48,24 @@ async fn knowledge_base_flow() {
         let req = authed_json_request("POST", "/api/v1/knowledge/knowledge_base/", &user, body);
         let res = app.clone().oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
+        expected_ids.push(response_json(res).await["id"].as_i64().expect("paged KB id"));
     }
 
-    // Without pagination params, all KBs are returned
-    let all_req = authed_empty_request("GET", "/api/v1/knowledge/knowledge_base/", &user);
-    let all_res = app.clone().oneshot(all_req).await.unwrap();
-    assert_eq!(all_res.status(), StatusCode::OK);
-    let all_json = response_json(all_res).await;
-    let total = all_json["total"].as_i64().expect("total");
-    assert_eq!(all_json["items"].as_array().unwrap().len() as i64, total);
-    assert!(total >= 4);
-
-    // With pagination params, only one page is returned and total reflects the full count.
-    // Other tests run concurrently against the shared app, so `total` may grow between requests;
-    // only assert bounds instead of exact equality.
-    let paged_req = authed_empty_request("GET", "/api/v1/knowledge/knowledge_base/?page=2&size=2", &user);
-    let paged_res = app.clone().oneshot(paged_req).await.unwrap();
-    assert_eq!(paged_res.status(), StatusCode::OK);
-    let paged_json = response_json(paged_res).await;
-    assert!(paged_json["total"].as_i64().unwrap() >= total);
-    let paged_items = paged_json["items"].as_array().unwrap();
-    assert!(paged_items.len() <= 2);
-    let first_page_req = authed_empty_request("GET", "/api/v1/knowledge/knowledge_base/?page=1&size=2", &user);
-    let first_page_res = app.clone().oneshot(first_page_req).await.unwrap();
-    let first_page_json = response_json(first_page_res).await;
-    let first_page_items = first_page_json["items"].as_array().unwrap();
-    assert_eq!(first_page_items.len(), 2);
-    let first_ids: Vec<i64> = first_page_items.iter().map(|kb| kb["id"].as_i64().unwrap()).collect();
-    assert!(paged_items.iter().all(|kb| !first_ids.contains(&kb["id"].as_i64().unwrap())));
+    // 同进程的其它测试会同时增删库。用本用例的名称范围检查总数、顺序、漏项和越界空页。
+    for (params, expected) in [
+        ("", &expected_ids[..]),
+        ("&page=1&size=2", &expected_ids[..2]),
+        ("&page=2&size=2", &expected_ids[2..]),
+        ("&page=3&size=2", &expected_ids[4..]),
+    ] {
+        let uri = format!("/api/v1/knowledge/knowledge_base/?name={prefix}{params}");
+        let res = app.clone().oneshot(authed_empty_request("GET", uri, &user)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let page = response_json(res).await;
+        assert_eq!(page["total"], expected_ids.len(), "{params}");
+        let ids: Vec<_> = page["items"].as_array().unwrap().iter().map(|kb| kb["id"].as_i64().unwrap()).collect();
+        assert_eq!(ids, expected, "{params}");
+    }
 
     let update_body = serde_json::json!({
         "parent_id": kb_id
@@ -84,6 +74,42 @@ async fn knowledge_base_flow() {
         authed_json_request("PUT", format!("/api/v1/knowledge/knowledge_base/{}", kb_id), &user, update_body);
     let update_res = app.clone().oneshot(update_req).await.unwrap();
     assert_eq!(update_res.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn knowledge_base_priority_boundaries_and_rejected_writes() {
+    let app = app().await;
+    let user = TestUser::with_role("kb-priority", "user");
+    let name = format!("priority-{}", next_seq());
+    let root = "/api/v1/knowledge/knowledge_base/";
+    let create = |priority| {
+        authed_json_request("POST", root, &user, json!({"name": name, "description": "", "parse_priority": priority}))
+    };
+    for invalid in [-1, 101] {
+        let res = app.clone().oneshot(create(invalid)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(res).await["error"].as_str().unwrap().contains("parse_priority"));
+    }
+    let res = app.clone().oneshot(create(0)).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let kb = response_json(res).await;
+    assert_eq!(kb["parse_priority"], 0);
+    let uri = format!("{root}{}", kb["id"].as_i64().unwrap());
+    let update = authed_json_request("PUT", &uri, &user, json!({"parse_priority": 100}));
+    let res = app.clone().oneshot(update).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(response_json(res).await["parse_priority"], 100);
+    let invalid = authed_json_request("PUT", &uri, &user, json!({"name": "changed", "parse_priority": 101}));
+    assert_eq!(app.clone().oneshot(invalid).await.unwrap().status(), StatusCode::BAD_REQUEST);
+
+    let list = authed_empty_request("GET", format!("{root}?name={name}"), &user);
+    let res = app.oneshot(list).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let page = response_json(res).await;
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["id"], kb["id"]);
+    assert_eq!(page["items"][0]["name"], name);
+    assert_eq!(page["items"][0]["parse_priority"], 100);
 }
 
 #[tokio::test]
@@ -375,7 +401,8 @@ async fn file_endpoints_flow() {
     let app = app().await;
     let pool = get_pool().await;
     let env = setup_env();
-    let user = TestUser::new("file");
+    // 避免管理员的默认第一页被同进程中其它用例上传的文件挤满。
+    let user = TestUser::with_role("file", "user");
 
     let kb_id = insert_kb(&pool, &user, "File KB", "analysis", None, false).await;
 
@@ -440,6 +467,18 @@ async fn file_endpoints_flow() {
     let updated_tags: Vec<String> = serde_json::from_str(update_json["tags"].as_str().unwrap()).unwrap();
     assert_eq!(updated_tags, vec!["tag3".to_string()]);
 
+    for (tag, expected) in [("tag1", 0), ("tag3", 1)] {
+        let uri = format!("/api/v1/knowledge/files/?kb_id={kb_id}&tag={tag}");
+        let res = app.clone().oneshot(authed_empty_request("GET", uri, &user)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let page = response_json(res).await;
+        assert_eq!(page["total"], expected);
+        assert_eq!(page["items"].as_array().unwrap().len(), expected);
+        if expected == 1 {
+            assert_eq!(page["items"][0]["id"], file_id);
+        }
+    }
+
     let download_req = authed_empty_request("GET", format!("/api/v1/knowledge/files/{}/download", file_id), &user);
     let download_res = app.clone().oneshot(download_req).await.unwrap();
     assert_eq!(download_res.status(), StatusCode::OK);
@@ -463,6 +502,8 @@ async fn file_endpoints_flow() {
     let delete_res = app.clone().oneshot(delete_req).await.unwrap();
     assert_eq!(delete_res.status(), StatusCode::OK);
     assert!(!file_path.exists());
+    let removed = authed_empty_request("GET", format!("/api/v1/knowledge/files/{file_id}"), &user);
+    assert_eq!(app.oneshot(removed).await.unwrap().status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -788,9 +829,49 @@ async fn kb_permission_viewer_can_read_but_not_modify() {
 }
 
 #[tokio::test]
+async fn deleted_kb_and_invalid_file_filters_return_client_errors() {
+    let app = app().await;
+    let admin = TestUser::new("deleted-admin");
+    let owner = TestUser::with_role("deleted-owner", "user");
+    let kb = insert_kb(&get_pool().await, &owner, "delete me", "storage", None, false).await;
+    let url = format!("/api/v1/knowledge/knowledge_base/{kb}");
+    let res = app.clone().oneshot(authed_empty_request("DELETE", &url, &owner)).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    for actor in [&admin, &owner] {
+        for suffix in ["", "/files", "/tags"] {
+            let req = authed_empty_request("GET", format!("{url}{suffix}"), actor);
+            assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::NOT_FOUND, "{suffix}");
+        }
+        for route in ["files/", "files/stats"] {
+            for (value, expected) in [
+                (kb.to_string(), StatusCode::NOT_FOUND),
+                ("abc".to_string(), StatusCode::BAD_REQUEST),
+                ("null".to_string(), StatusCode::OK),
+                ("unassigned".to_string(), StatusCode::OK),
+            ] {
+                let uri = format!("/api/v1/knowledge/{route}?kb_id={value}");
+                let res = app.clone().oneshot(authed_empty_request("GET", &uri, actor)).await.unwrap();
+                assert_eq!(res.status(), expected, "{uri}");
+                if !expected.is_success() {
+                    assert_eq!(response_json(res).await["code"], expected.as_u16());
+                }
+            }
+        }
+    }
+    for req in [
+        authed_empty_request("GET", format!("{url}/permissions"), &admin),
+        authed_empty_request("POST", format!("{url}/reparse"), &admin),
+        authed_json_request("POST", "/api/v1/knowledge/files/reparse-failed", &admin, json!({"kb_id": kb})),
+        authed_json_request("PUT", &url, &admin, json!({})),
+        authed_empty_request("DELETE", &url, &admin),
+    ] {
+        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::NOT_FOUND);
+    }
+}
+
+#[tokio::test]
 async fn kb_permission_editor_can_upload_but_not_delete() {
     let app = app().await;
-    let env = setup_env();
     let owner = TestUser::with_role("kb-editor-owner", "user");
     let editor = TestUser::with_role("kb-editor-editor", "user");
 
@@ -827,6 +908,16 @@ async fn kb_permission_editor_can_upload_but_not_delete() {
     let update_res = app.clone().oneshot(update_req).await.unwrap();
     assert_eq!(update_res.status(), StatusCode::OK);
 
+    assert_eq!(response_json(update_res).await["current_user_permission"], "editor");
+    let uri = format!("/api/v1/knowledge/knowledge_base/{kb_id}");
+    for (actor, permission) in [(&editor, "editor"), (&owner, "admin")] {
+        let res = app.clone().oneshot(authed_json_request("PUT", &uri, actor, json!({}))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let kb = response_json(res).await;
+        assert_eq!(kb["current_user_permission"], permission);
+        assert_eq!(kb["name"], "Renamed by Editor");
+    }
+
     // Editor cannot change visibility
     let vis_req = authed_json_request(
         "PUT",
@@ -837,25 +928,37 @@ async fn kb_permission_editor_can_upload_but_not_delete() {
     let vis_res = app.clone().oneshot(vis_req).await.unwrap();
     assert_eq!(vis_res.status(), StatusCode::FORBIDDEN);
 
-    // Editor can upload a file
-    let file_dir = env.data_dir.join("files");
-    fs::create_dir_all(&file_dir).unwrap();
-    let test_file = file_dir.join(format!("editor-upload-{}.txt", next_seq()));
-    fs::write(&test_file, b"editor upload test").unwrap();
-
+    // 上传通过后核对归属、存储型状态及库主能下载的字节。
     let boundary = format!("boundary-{}", next_seq());
     let upload_req = authed_multipart_request_with_file(
         "POST",
         "/api/v1/knowledge/files/",
         &editor,
         &boundary,
-        &[("kb_id", &kb_id.to_string()), ("slice_type", "text")],
+        &[("kb_id", &kb_id.to_string()), ("slice_type", "text"), ("tags", r#"["shared"]"#)],
         "file",
         "test.txt",
         b"editor upload test",
     );
     let upload_res = app.clone().oneshot(upload_req).await.unwrap();
     assert_eq!(upload_res.status(), StatusCode::OK);
+    let uploaded = response_json(upload_res).await;
+    assert_eq!(uploaded.as_array().unwrap().len(), 1);
+    let file = &uploaded[0];
+    assert_eq!(file["user_id"], editor.id);
+    assert_eq!(file["kb_id"], kb_id);
+    assert_eq!(file["status"], 3);
+    assert_eq!(file["filename"], "test.txt");
+    let files = format!("/api/v1/knowledge/knowledge_base/{kb_id}/files?tag=shared");
+    let res = app.clone().oneshot(authed_empty_request("GET", files, &owner)).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let page = response_json(res).await;
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["id"], file["id"]);
+    let url = format!("/api/v1/knowledge/files/{}/download", file["id"].as_i64().unwrap());
+    let res = app.clone().oneshot(authed_empty_request("GET", url, &owner)).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.into_body().collect().await.unwrap().to_bytes().as_ref(), b"editor upload test");
 
     // Editor cannot delete the KB
     let delete_req = authed_empty_request("DELETE", format!("/api/v1/knowledge/knowledge_base/{}", kb_id), &editor);

@@ -26,3 +26,14 @@ test("download responses provide the Blob directly", async (t) => {
   assert.ok(file instanceof Blob);
   assert.equal(await file.text(), "文档内容");
 });
+
+test("DELETE keeps the conflict message and accepts an empty success", async (t) => {
+  const options = { method: "DELETE", url: "/api/v1/knowledge/knowledge_base/8" };
+  const message = "其他文件仍在复用解析结果";
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ error: message }, { status: 409 }));
+  await assert.rejects(httpRequest(options), { message, status: 409 });
+  fetch.mock.mockImplementation(async () => new Response(null, { status: 200 }));
+  assert.equal(await httpRequest(options), undefined);
+  fetch.mock.mockImplementation(async () => Response.json({ deleted: 1 }));
+  assert.deepEqual(await httpRequest(options), { deleted: 1 });
+});

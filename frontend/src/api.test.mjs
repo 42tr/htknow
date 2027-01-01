@@ -2,6 +2,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { api } from './api.js'
 
+test('deleting files and knowledge bases reports the server conflict and accepts an empty success', async (t) => {
+  const error = '其他文件仍在复用待删除文件的解析结果，未删除任何内容。'
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ code: 409, error }, { status: 409 }))
+  await assert.rejects(api.deleteKnowledgeBase(1), { message: error })
+  await assert.rejects(api.deleteFile(2), { message: error })
+  await assert.rejects(api.batchDeleteFiles([2]), { message: error })
+  fetch.mock.mockImplementation(async () => new Response(null, { status: 200 }))
+  await api.deleteKnowledgeBase(1)
+  await api.deleteFile(2)
+})
+
 test('slice writes preserve original content and report server conflicts', async (t) => {
   const slices = [{ id: 8, content: '修改', expected_content: '原文' }]
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ error: '内容已更新' }, { status: 409 }))

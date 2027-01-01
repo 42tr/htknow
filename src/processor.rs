@@ -648,8 +648,10 @@ impl FileProcessor {
     }
 
     async fn ensure_parse_artifact(
-        &self, file: &File, full_content: &str, summary: Option<&str>,
+        &self, file: &File, full_content: &str, summary: Option<&str>, reuse_target: Option<&File>,
     ) -> anyhow::Result<i64> {
+        // 发布解析结果与挂接复用文件必须和删除串行，不能把删除前读到的来源重新写回。
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let key = Self::artifact_key(file);
         let cfg = config::get();
         let config_hash = format!("{}:{}", cfg.slice.smart_slice_max_chars, cfg.slice.fixed_slice_overlap_chars);
@@ -665,11 +667,11 @@ impl FileProcessor {
         .bind(file.id)
         .bind(full_content)
         .bind(summary)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
         let artifact_id: i64 = sqlx::query_scalar("SELECT id FROM parse_artifacts WHERE artifact_key = ?")
             .bind(key)
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *tx)
             .await?;
         let updated_source_summary = sqlx::query(
             "UPDATE parse_artifacts
@@ -679,7 +681,7 @@ impl FileProcessor {
         .bind(summary)
         .bind(artifact_id)
         .bind(file.id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
         if updated_source_summary == 0 && summary.is_some() {
@@ -690,14 +692,35 @@ impl FileProcessor {
             )
             .bind(summary)
             .bind(artifact_id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
         }
-        sqlx::query("UPDATE files SET artifact_id = ? WHERE id = ?")
+        let linked = sqlx::query(
+            "UPDATE files SET artifact_id = ? WHERE id = ? AND hash = ? AND slice_type = ?
+             AND (? = 0 OR status = 1)",
+        )
+        .bind(artifact_id)
+        .bind(file.id)
+        .bind(&file.hash)
+        .bind(&file.slice_type)
+        .bind(reuse_target.is_some())
+        .execute(&mut *tx)
+        .await?;
+        anyhow::ensure!(linked.rows_affected() == 1, "Parse source deleted or changed");
+        if let Some(target) = reuse_target {
+            let claimed = sqlx::query(
+                "UPDATE files SET artifact_id = ?, log = ?, updated_at = strftime('%s','now')
+                 WHERE id = ? AND status = 2 AND parse_run_id IS ?",
+            )
             .bind(artifact_id)
-            .bind(file.id)
-            .execute(&self.pool)
+            .bind(format!("Reusing shared parse artifact {}", artifact_id))
+            .bind(target.id)
+            .bind(&target.parse_run_id)
+            .execute(&mut *tx)
             .await?;
+            anyhow::ensure!(claimed.rows_affected() == 1, "Reuse target deleted or changed");
+        }
+        tx.commit().await?;
         Ok(artifact_id)
     }
 
@@ -2685,7 +2708,7 @@ impl FileProcessor {
             return Ok(());
         }
         timed_step_opt(timing.as_deref_mut(), "publish_parse_artifact", async {
-            let artifact_id = self.ensure_parse_artifact(file, full_content, summary).await?;
+            let artifact_id = self.ensure_parse_artifact(file, full_content, summary, None).await?;
             self.adopt_existing_artifact_if_needed(file, artifact_id, full_content, summary).await?;
             Ok(())
         })
@@ -3305,34 +3328,29 @@ impl FileProcessor {
             };
             source_for_reindex.content = Some(full_content.clone());
             source_for_reindex.summary = summary.clone();
-            let artifact_id =
-                self.ensure_parse_artifact(&source_for_reindex, &full_content, summary.as_deref()).await?;
+            let artifact_id = self
+                .ensure_parse_artifact(&source_for_reindex, &full_content, summary.as_deref(), Some(target))
+                .await?;
             let rows = self.fetch_slice_rows(source_file_id).await?;
             let shared_slices: Vec<ClonedSlice> = rows
                 .into_iter()
                 .map(|row| ClonedSlice { old_id: row.id, new_id: row.id, content: row.content })
                 .collect();
 
-            sqlx::query(
-                "UPDATE files SET status = 2, artifact_id = ?, log = ?, updated_at = strftime('%s','now') WHERE id = ?",
-            )
-            .bind(artifact_id)
-            .bind(format!("Reusing shared parse artifact {}", artifact_id))
-            .bind(target.id)
-            .execute(&self.pool)
-            .await?;
             let indexed_content = self.reindex_cloned_slices(target, &shared_slices, &source_for_reindex).await?;
-            sqlx::query(
-                "UPDATE files SET status = 1, parse_run_id = NULL, artifact_id = ?, log = ?, summary = ?, \
-                 updated_at = strftime('%s','now') WHERE id = ?",
+            crate::file_content::write(target.id, &indexed_content).await?;
+            let published = sqlx::query(
+                "UPDATE files SET status = 1, parse_run_id = NULL, log = ?, summary = ?, updated_at = strftime('%s','now')
+                 WHERE id = ? AND status = 2 AND parse_run_id IS ? AND artifact_id = ?",
             )
-            .bind(artifact_id)
             .bind(format!("Reused shared parse artifact {} from file {}", artifact_id, source_file_id))
             .bind(summary.as_deref())
             .bind(target.id)
+            .bind(&target.parse_run_id)
+            .bind(artifact_id)
             .execute(&self.pool)
             .await?;
-            crate::file_content::write(target.id, &indexed_content).await?;
+            anyhow::ensure!(published.rows_affected() == 1, "Reuse superseded or file deleted");
             self.sync_file_images(target.id).await;
             let mut updated_file = target.clone();
             updated_file.artifact_id = Some(artifact_id);

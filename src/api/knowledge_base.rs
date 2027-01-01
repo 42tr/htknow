@@ -50,47 +50,33 @@ fn normalize_parse_priority(parse_priority: Option<i64>) -> Result<i64, ApiError
 /// Get the highest permission level a user has on a knowledge base.
 /// Priority: global admin > owner > explicit permission > is_public.
 /// Returns None if the user has no access at all.
-pub async fn get_kb_permission(pool: &SqlitePool, kb_id: i64, user_id: &str, is_admin: bool) -> Option<String> {
-    if is_admin {
-        return Some("admin".to_string());
-    }
+pub async fn get_kb_permission(
+    pool: &SqlitePool, kb_id: i64, user_id: &str, is_admin: bool,
+) -> ApiResult<Option<String>> {
+    // 权限不能代替存在性检查。管理员和普通用户都从实际存在的库行解析权限。
+    Ok(sqlx::query_scalar::<_, Option<String>>(
+        "SELECT CASE WHEN ? OR kb.user_id = ? THEN 'admin'
+                     WHEN p.permission IS NOT NULL THEN p.permission
+                     WHEN kb.is_public = 1 THEN 'viewer' END
+         FROM knowledge_bases kb LEFT JOIN kb_permissions p ON p.kb_id = kb.id AND p.user_id = ?
+         WHERE kb.id = ?",
+    )
+    .bind(is_admin)
+    .bind(user_id)
+    .bind(user_id)
+    .bind(kb_id)
+    .fetch_optional(pool)
+    .await?
+    .flatten())
+}
 
-    // 1. Check if owner
-    let owner: Option<String> = sqlx::query_scalar("SELECT user_id FROM knowledge_bases WHERE id = ?")
-        .bind(kb_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
-    if owner.as_deref() == Some(user_id) {
-        return Some("admin".to_string());
+// 管理员只可能因库不存在而没有权限。普通用户沿用各写接口原有的 403 语义。
+pub(super) async fn permission_for_write(pool: &SqlitePool, id: i64, user: &AuthUser) -> ApiResult<Option<String>> {
+    let permission = get_kb_permission(pool, id, &user.user_id, user.is_admin()).await?;
+    if user.is_admin() && permission.is_none() {
+        return Err(ApiError::NotFound("Knowledge base not found".to_string()));
     }
-
-    // 2. Check explicit permission
-    let explicit: Option<String> =
-        sqlx::query_scalar("SELECT permission FROM kb_permissions WHERE kb_id = ? AND user_id = ?")
-            .bind(kb_id)
-            .bind(user_id)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten();
-    if let Some(perm) = explicit {
-        return Some(perm);
-    }
-
-    // 3. Check if public
-    let is_public: Option<i64> = sqlx::query_scalar("SELECT is_public FROM knowledge_bases WHERE id = ?")
-        .bind(kb_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
-    if is_public == Some(1) {
-        return Some("viewer".to_string());
-    }
-
-    None
+    Ok(permission)
 }
 
 /// Batch version of [`get_kb_permission`]: resolve permissions for many KBs in a fixed
@@ -102,13 +88,6 @@ pub async fn get_kb_permissions_batch(
 ) -> HashMap<i64, String> {
     let mut result = HashMap::new();
     if kb_ids.is_empty() {
-        return result;
-    }
-
-    if is_admin {
-        for &id in kb_ids {
-            result.insert(id, "admin".to_string());
-        }
         return result;
     }
 
@@ -130,6 +109,11 @@ pub async fn get_kb_permissions_batch(
         }
         kb_qb.push(")");
         let kb_rows: Vec<(i64, String, i64)> = kb_qb.build_query_as().fetch_all(pool).await.unwrap_or_default();
+
+        if is_admin {
+            result.extend(kb_rows.into_iter().map(|(id, _, _)| (id, "admin".to_string())));
+            continue;
+        }
 
         // Query 2: explicit permissions for this user.
         let mut perm_qb = QueryBuilder::<Sqlite>::new("SELECT kb_id, permission FROM kb_permissions WHERE user_id = ");
@@ -608,7 +592,7 @@ pub struct KnowledgeCreateReq {
 async fn validate_new_parent(
     pool: &SqlitePool, parent_id: i64, auth_user: &AuthUser, is_admin: bool, subtree_height: usize,
 ) -> ApiResult<()> {
-    let parent_perm = get_kb_permission(pool, parent_id, &auth_user.user_id, is_admin).await;
+    let parent_perm = get_kb_permission(pool, parent_id, &auth_user.user_id, is_admin).await?;
     if parent_perm.is_none() {
         return Err(ApiError::NotFound("Parent knowledge base not found or permission denied.".to_string()));
     }
@@ -704,6 +688,7 @@ pub struct KnowledgeUpdateReq {
     responses(
         (status = 200, description = "成功更新知识库", body = Knowledge),
         (status = 400, description = "请求参数错误"),
+        (status = 404, description = "知识库不存在"),
         (status = 401, description = "未授权")
     ),
     security(
@@ -715,8 +700,7 @@ pub async fn update(
     Path(id): Path<i64>, State(pool): State<SqlitePool>, Extension(auth_user): Extension<AuthUser>,
     Json(knowledge): Json<KnowledgeUpdateReq>,
 ) -> ApiResult<Json<Knowledge>> {
-    let is_admin = auth_user.is_admin();
-    let user_perm = get_kb_permission(&pool, id, &auth_user.user_id, is_admin).await;
+    let user_perm = permission_for_write(&pool, id, &auth_user).await?;
     let perm_str = user_perm.as_deref().unwrap_or("");
 
     if !meets_requirement(user_perm.as_deref(), "editor") {
@@ -743,7 +727,7 @@ pub async fn update(
             ));
         }
         let subtree_height = common::kb_subtree_height(&pool, id).await?;
-        validate_new_parent(&pool, parent_id, &auth_user, is_admin, subtree_height).await?;
+        validate_new_parent(&pool, parent_id, &auth_user, auth_user.is_admin(), subtree_height).await?;
     }
     if knowledge.is_public.is_some() && !is_kb_admin {
         return Err(ApiError::Forbidden("Only admin can change visibility.".to_string()));
@@ -804,35 +788,21 @@ pub async fn update(
         has_update = true;
     }
 
-    if !has_update {
-        let mut kb: Knowledge = sqlx::query_as(
-            "SELECT id, user_id, user_name, name, description, kb_type, parent_id, is_public, parse_priority FROM knowledge_bases WHERE id = ?",
-        )
-        .bind(id)
-        .fetch_one(&pool)
-        .await?;
-        kb.current_user_permission = "admin".to_string();
-        return Ok(Json(kb));
-    }
-
-    qb.push(" WHERE id = ");
-    qb.push_bind(id);
-
-    let result = qb.build().execute(&pool).await?;
-
-    if result.rows_affected() == 0 {
-        return Err(crate::api::error::ApiError::NotFound(
-            "Knowledge base not found or permission denied.".to_string(),
-        ));
+    if has_update {
+        qb.push(" WHERE id = ").push_bind(id);
+        if qb.build().execute(&pool).await?.rows_affected() == 0 {
+            return Err(ApiError::NotFound("Knowledge base not found or permission denied.".to_string()));
+        }
     }
 
     let mut kb: Knowledge = sqlx::query_as(
         "SELECT id, user_id, user_name, name, description, kb_type, parent_id, is_public, parse_priority FROM knowledge_bases WHERE id = ?",
     )
     .bind(id)
-    .fetch_one(&pool)
-    .await?;
-    kb.current_user_permission = "admin".to_string();
+    .fetch_optional(&pool)
+    .await?
+    .ok_or_else(|| ApiError::NotFound("Knowledge base not found".to_string()))?;
+    kb.current_user_permission = perm_str.to_owned();
     Ok(Json(kb))
 }
 
@@ -862,7 +832,7 @@ pub async fn get(
     let user_id = auth_user.user_id.clone();
 
     // 0. Check permission
-    let Some(current_user_permission) = get_kb_permission(&pool, id, &user_id, is_admin).await else {
+    let Some(current_user_permission) = get_kb_permission(&pool, id, &user_id, is_admin).await? else {
         return Err(ApiError::NotFound("Knowledge base not found or permission denied.".to_string()));
     };
 
@@ -871,8 +841,9 @@ pub async fn get(
         "SELECT id, user_id, user_name, name, description, kb_type, parent_id, is_public, parse_priority FROM knowledge_bases WHERE id = ?",
     )
     .bind(id)
-    .fetch_one(&pool)
-    .await?;
+    .fetch_optional(&pool)
+    .await?
+    .ok_or_else(|| ApiError::NotFound("Knowledge base not found".to_string()))?;
 
     // 2. Fetch children KBs
     let children_future = async {
@@ -1005,7 +976,7 @@ pub async fn get_files(
     let is_admin = auth_user.is_admin();
     let user_id = auth_user.user_id.clone();
 
-    let user_perm = get_kb_permission(&pool, id, &user_id, is_admin).await;
+    let user_perm = get_kb_permission(&pool, id, &user_id, is_admin).await?;
     if user_perm.is_none() {
         return Err(ApiError::NotFound("Knowledge base not found or permission denied.".to_string()));
     }
@@ -1103,15 +1074,6 @@ pub async fn get_tags(
 ) -> ApiResult<Json<KnowledgeBaseTagsResponse>> {
     let is_admin = auth_user.is_admin();
     let user_id = auth_user.user_id.clone();
-    if is_admin {
-        let exists = sqlx::query_scalar::<_, i64>("SELECT id FROM knowledge_bases WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&pool)
-            .await?;
-        if exists.is_none() {
-            return Err(ApiError::NotFound("Knowledge base not found or permission denied.".to_string()));
-        }
-    }
     common::ensure_kb_accessible(&pool, id, &user_id, is_admin).await?;
 
     let include_descendants = params.include_descendants.unwrap_or(false);
@@ -1166,6 +1128,7 @@ pub async fn get_tags(
     ),
     responses(
         (status = 200, description = "成功删除知识库"),
+        (status = 409, description = "删除范围外的文件仍在复用解析结果，未删除任何内容"),
         (status = 401, description = "未授权"),
         (status = 404, description = "知识库不存在")
     ),
@@ -1178,51 +1141,40 @@ pub async fn delete(
     State(pool): State<SqlitePool>, Extension(search_engine): Extension<SearchEngine>, Path(id): Path<i64>,
     Extension(auth_user): Extension<AuthUser>,
 ) -> ApiResult<()> {
-    let is_admin = auth_user.is_admin();
-
-    // Check permission: only admin can delete
-    let user_perm = get_kb_permission(&pool, id, &auth_user.user_id, is_admin).await;
-    if !meets_requirement(user_perm.as_deref(), "admin") {
-        return Err(ApiError::Forbidden("Permission denied. Admin role required.".to_string()));
+    // 在读取子树前取得写锁。权限、文件集合、复用关系与最终级联删除使用同一快照。
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let scope: Vec<(i64, bool)> = sqlx::query_as(
+        "WITH RECURSIVE subtree(id) AS (
+             SELECT id FROM knowledge_bases WHERE id = ?
+             UNION SELECT k.id FROM knowledge_bases k JOIN subtree s ON k.parent_id = s.id
+         )
+         SELECT k.id, (? OR k.user_id = ? OR EXISTS (
+             SELECT 1 FROM kb_permissions p WHERE p.kb_id = k.id AND p.user_id = ? AND p.permission = 'admin'
+         )) FROM knowledge_bases k JOIN subtree s ON s.id = k.id",
+    )
+    .bind(id)
+    .bind(auth_user.is_admin())
+    .bind(&auth_user.user_id)
+    .bind(&auth_user.user_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if scope.is_empty() && auth_user.is_admin() {
+        return Err(ApiError::NotFound("Knowledge base not found".to_string()));
     }
-
-    let all_kb_ids = common::collect_kb_descendant_ids(&pool, id, false).await?;
-
-    if all_kb_ids.is_empty() {
-        return Err(crate::api::error::ApiError::NotFound(
-            "Knowledge base not found or permission denied.".to_string(),
-        ));
+    if scope.is_empty() || scope.iter().any(|(_, allowed)| !allowed) {
+        return Err(ApiError::Forbidden("Permission denied. Admin role required for the entire subtree.".to_string()));
     }
-
-    // 删除会沿外键级联到整棵子树，而知识库权限**不向下继承**：父库的 admin 不等于子库的
-    // admin。因此要求对每一个后代都有 admin 权限，否则拒绝，避免越权删除他人知识库。
-    let authorized_kb_ids = common::filter_kb_ids_by_permission(&pool, &all_kb_ids, &auth_user, "admin").await;
-    if authorized_kb_ids.len() != all_kb_ids.len() {
-        let denied: Vec<i64> = all_kb_ids.iter().copied().filter(|kb| !authorized_kb_ids.contains(kb)).collect();
-        warn!("User {} lacks admin on child knowledge bases {:?} of KB {}", auth_user.user_id, denied, id);
-        return Err(ApiError::Forbidden(
-            "Permission denied on one or more child knowledge bases.".to_string(),
-        ));
+    let all_kb_ids: Vec<i64> = scope.into_iter().map(|(id, _)| id).collect();
+    let mut files = Vec::new();
+    for chunk in all_kb_ids.chunks(500) {
+        let mut qb =
+            QueryBuilder::new(format!("SELECT {} FROM files WHERE kb_id IN (", super::file::FILE_COLS_NO_CONTENT));
+        crate::db::push_i64_list(&mut qb, chunk);
+        qb.push(")");
+        files.extend(qb.build_query_as::<super::file::File>().fetch_all(&mut *tx).await?);
     }
-
-    let mut files_qb =
-        QueryBuilder::new(format!("SELECT {} FROM files WHERE kb_id IN (", super::file::FILE_COLS_NO_CONTENT));
-    let mut files_separated = files_qb.separated(", ");
-    for kb_id in &all_kb_ids {
-        files_separated.push_bind(kb_id);
-    }
-    files_qb.push(")");
-    let files: Vec<super::file::File> = files_qb.build_query_as().fetch_all(&pool).await?;
-
     let file_ids: Vec<i64> = files.iter().map(|f| f.id).collect();
-    let image_paths = super::file::collect_image_paths_for_files(&pool, &file_ids).await?;
-
-    // 先分批删除文件相关行（每批独立提交）。删除整个知识库时文件数可能极多，
-    // 单个事务级联删除会长时间持有 SQLite 写锁、阻塞其它写入；分批提交把锁持有时间限制在每批内。
-    super::file::delete_file_rows_batched(&pool, &file_ids).await?;
-
-    // 文件已删除，再在一个短事务里删除知识库本身（含子库由外键级联处理，与原行为一致）。
-    let mut tx = pool.begin().await?;
+    let image_paths = super::file::delete_file_rows_in_tx(&mut tx, &file_ids).await?;
     let result = sqlx::query("DELETE FROM knowledge_bases WHERE id = ?").bind(id).execute(&mut *tx).await?;
 
     if result.rows_affected() == 0 {
@@ -1465,8 +1417,7 @@ pub async fn reparse_by_id(
     State(pool): State<SqlitePool>, Extension(search_engine): Extension<SearchEngine>, Path(id): Path<i64>,
     Extension(auth_user): Extension<AuthUser>,
 ) -> ApiResult<Json<ReparseKnowledgeBaseResponse>> {
-    let is_admin = auth_user.is_admin();
-    let user_perm = get_kb_permission(&pool, id, &auth_user.user_id, is_admin).await;
+    let user_perm = permission_for_write(&pool, id, &auth_user).await?;
     if !meets_requirement(user_perm.as_deref(), "editor") {
         return Err(ApiError::Forbidden("Permission denied. Requires editor or admin.".to_string()));
     }
@@ -1927,6 +1878,7 @@ pub struct KbPermissionCreateReq {
     responses(
         (status = 200, description = "成功返回权限列表", body = Vec<KbPermissionItem>),
         (status = 403, description = "无权限"),
+        (status = 404, description = "知识库不存在"),
         (status = 401, description = "未授权")
     ),
     security(
@@ -1937,8 +1889,7 @@ pub struct KbPermissionCreateReq {
 pub async fn list_permissions(
     Path(id): Path<i64>, State(pool): State<SqlitePool>, Extension(auth_user): Extension<AuthUser>,
 ) -> ApiResult<Json<Vec<KbPermissionItem>>> {
-    let is_admin = auth_user.is_admin();
-    let user_perm = get_kb_permission(&pool, id, &auth_user.user_id, is_admin).await;
+    let user_perm = permission_for_write(&pool, id, &auth_user).await?;
     if !meets_requirement(user_perm.as_deref(), "admin") {
         return Err(ApiError::Forbidden("Permission denied. Admin role required.".to_string()));
     }
@@ -1967,6 +1918,7 @@ pub async fn list_permissions(
         (status = 200, description = "成功添加/更新权限", body = KbPermissionItem),
         (status = 400, description = "请求参数错误"),
         (status = 403, description = "无权限"),
+        (status = 404, description = "知识库不存在"),
         (status = 401, description = "未授权")
     ),
     security(
@@ -1978,8 +1930,7 @@ pub async fn add_permission(
     Path(id): Path<i64>, State(pool): State<SqlitePool>, Extension(auth_user): Extension<AuthUser>,
     Json(req): Json<KbPermissionCreateReq>,
 ) -> ApiResult<Json<KbPermissionItem>> {
-    let is_admin = auth_user.is_admin();
-    let user_perm = get_kb_permission(&pool, id, &auth_user.user_id, is_admin).await;
+    let user_perm = permission_for_write(&pool, id, &auth_user).await?;
     if !meets_requirement(user_perm.as_deref(), "admin") {
         return Err(ApiError::Forbidden("Permission denied. Admin role required.".to_string()));
     }
@@ -2027,6 +1978,7 @@ pub async fn add_permission(
     responses(
         (status = 200, description = "成功删除权限"),
         (status = 403, description = "无权限"),
+        (status = 404, description = "知识库不存在"),
         (status = 401, description = "未授权")
     ),
     security(
@@ -2038,8 +1990,7 @@ pub async fn remove_permission(
     Path((id, target_user_id)): Path<(i64, String)>, State(pool): State<SqlitePool>,
     Extension(auth_user): Extension<AuthUser>,
 ) -> ApiResult<()> {
-    let is_admin = auth_user.is_admin();
-    let user_perm = get_kb_permission(&pool, id, &auth_user.user_id, is_admin).await;
+    let user_perm = permission_for_write(&pool, id, &auth_user).await?;
     if !meets_requirement(user_perm.as_deref(), "admin") {
         return Err(ApiError::Forbidden("Permission denied. Admin role required.".to_string()));
     }

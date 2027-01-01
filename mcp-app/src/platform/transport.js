@@ -47,14 +47,25 @@ export async function httpRequest(options = {}) {
     let message = `请求失败（${response.status}）`;
     try {
       const text = await response.text();
-      if (text) message = text;
+      if (text) {
+        message = text;
+        const data = JSON.parse(text);
+        if (typeof data?.error === "string" && data.error) message = data.error;
+        else if (typeof data?.message === "string" && data.message) message = data.message;
+      }
     } catch {
-      /* 保留默认 message */
+      /* 非 JSON 的代理响应保留原文，读取失败时保留状态码。 */
     }
     const error = new Error(message);
     error.status = response.status;
     throw error;
   }
 
-  return responseType === "blob" ? response.blob() : response.json();
+  if (responseType === "blob") return response.blob();
+  if (response.status === 204) return;
+  if (method === "DELETE") {
+    const text = await response.text();
+    return text ? JSON.parse(text) : undefined;
+  }
+  return response.json();
 }
